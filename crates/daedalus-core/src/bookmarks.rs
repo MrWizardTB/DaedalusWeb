@@ -276,6 +276,10 @@ mod tests {
     use crate::command::{Command, EditorAction};
 
     #[test]
+    #[cfg_attr(
+        not(feature = "grammar-rust"),
+        ignore = "needs grammars not in this edition: rust"
+    )]
     fn toggle_number_jump_persist_and_follow_edits() {
         let dir = std::env::temp_dir().join(format!("daedalus-bm-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

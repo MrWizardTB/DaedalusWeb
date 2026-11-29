@@ -1,0 +1,51 @@
+# cargo-deny policy (scripts/check runs `cargo deny check`).
+# Licences: permissive or weak-copyleft only. Sources: crates.io only.
+
+[graph]
+all-features = false
+
+[advisories]
+# Unmaintained crates are reported; vulnerabilities fail the check.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = [
+    # git2: UB in `Remote::list()` on a remote advertising no refs. Daedalus
+    # never calls it (network goes through the git CLI); recheck on upgrade.
+    { id = "RUSTSEC-2026-0183", reason = "Remote::list is not used" },
+    # git2: null Signatures from a BlameHunk of `Blame::blame_buffer()`.
+    # Daedalus never blames buffers; recheck on upgrade.
+    { id = "RUSTSEC-2026-0184", reason = "Blame::blame_buffer is not used" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "LicenseRef-UFL-1.0",
+    "CDLA-Permissive-2.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

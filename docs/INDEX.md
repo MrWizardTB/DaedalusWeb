@@ -1,4 +1,4 @@
-# daedalusIDEA — Project Index
+# Daedalus — Project Index
 
 Read this first. It is the short map; open source files only for the task at hand.
 Refresh: `scripts/refresh-index` (rebuilds the code graph, no LLM). Obsidian vault: `docs/` ([[Architecture]], [[Dependencies]], [[UI structure]]).
@@ -8,12 +8,19 @@ Deeper lookups: `graphify query "<question>"`, `graphify explain "<Symbol>"`,
 ## Crates (dependency direction)
 
 ```
-daedalus-app  ──►  daedalus-ui  ──►  daedalus-core
-   (eframe shell,      (egui windows,      (state, commands, buffer,
-    LSP/DAP/process     editor view,        languages, servers, vcs,
-    I/O, effects)       widgets, icons)     templates — no UI)
+daedalus-app ──► daedalus-ui ──► daedalus-core ──► daedalus-services ──► daedalus-lang
+ (eframe shell,   (egui windows,   (AppState,         (LSP client +        (edition, Language,
+  runs effects:    widgets, icons;  Command, all       daedalus-ls, DAP,    TextBuffer, syntax,
+  processes, LSP,  renders state,   reducers; the      git, run, terminal,  outline, index,
+  DAP, files)      pushes commands) UI's only API)     database, config,    file/project
+                                                       new project)         templates)
 ```
-- core has no egui dependency; ui renders `AppState` and pushes `Command`s; app executes effects.
+- Lower crates never depend on higher ones (Cargo enforces it); `daedalus-core`
+  re-exports every lang/services module under its old path (`daedalus_core::lsp`).
+- `daedalus-ui` depends on `daedalus-core` only and never touches files, processes
+  or the network; no egui below the UI. Checked by `daedalus-core/tests/architecture.rs`.
+- Unit tests in services/core that need every language call
+  `crate::edition::all_languages()` (a guard); lang's own tests start that way.
 
 ## Hub types (most connected — changes here ripple everywhere)
 | Symbol | Where | Role |
@@ -24,16 +31,16 @@ daedalus-app  ──►  daedalus-ui  ──►  daedalus-core
 | `Command` | core/command.rs | every user action; UI → bus → `AppState::apply` |
 | `AppState` | core/state.rs | single source of truth; `apply` returns effects for app |
 | `CommandBus` | core/command.rs | queue between UI and state |
-| `Language` | core/language.rs | built-ins + `Extra(u8)` → `more_languages::EXTRA` |
-| `TextBuffer` | core/buffer.rs | ropey-backed text, edits, undo |
+| `Language` | lang/language.rs | built-ins + `Extra(u8)` → `more_languages::EXTRA` |
+| `TextBuffer` | lang/buffer.rs | ropey-backed text, edits, undo |
 | `WindowId` | core/command.rs | every tool window; must be in menu + have shortcut |
 | `Icon`, `ui_font()`, `text()` | ui/icons.rs, ui/theme.rs | shared rendering |
 
 ## Heaviest cross-crate links
 - ui/main_window, actions, editor_view, debugger, settings → core::command / core::state
-- ui/version_control → core::vcs (git2) · ui/search_everywhere → core::search
+- ui/version_control → core (vcs from services, git2) · ui/search_everywhere → core::search
 - ui/plugins → core::plugins · ui/new_project → core::new_project (+ starters)
-- app/debug_adapter → core::dap · app/language_server → core::lsp + core::servers
+- app/debug_adapter → services::dap · app/language_server → services::lsp (both via core re-exports)
 
 ## External dependencies (approved list — ask before adding any other)
 eframe, egui, ropey, tree-sitter (+ grammars: bash c cpp css go html java javascript json
@@ -41,7 +48,7 @@ kotlin-ng md python rust toml-ng typescript), lsp-types, git2, portable-pty, rus
 serde, serde_json, toml, resvg (*approval still pending*).
 
 ## Invariants / gotchas
-- Security: never execute or load code from the opened project without an explicit user action (Run, Debug, terminal). Servers start on file open, so they must come from PATH, toolchains or the IDE folder only (test `never_runs_servers_from_the_project`).
+- Security: never execute or load code from the opened project without an explicit user action (Run, Debug, terminal). Servers start on file open, so they must be the bundled `daedalus-ls` or come from PATH/toolchains only; the IDE never downloads servers (test `never_runs_servers_from_the_project`).
 - Run configs are split into words, not run by a shell: use `sh -c "…"` for `&&`/pipes.
 - Editions: user folders come from `edition::Dirs`, child processes from `lsp::tool_command` (never `Command::new` directly), project files from `edition::project_file` — or isolation breaks (test `edition_isolation`). At most one `edition-*` feature; `--all-features` does not build.
 - An effect returned from `AppState::apply` must have a handler in `app.rs::effect()`;
@@ -56,6 +63,12 @@ serde, serde_json, toml, resvg (*approval still pending*).
 ## Critical changes (newest first)
 | Commit | Change | Impact |
 |---|---|---|
+| (uncommitted) | Strict language isolation: `edition::allows(Language)` is the one gate (detection → plain text, grammars, LSP candidates/installs, debug adapters, Run Current File, run kinds, New File/Project, Plugins catalog); "Show all languages" removed; tree-sitter grammars optional per edition (`grammar-*` features). Fixes: save flush + symlink, case-only rename overwrite, terminal CSI overflow, LSP length cap, `git clone --`, private per-user run dir, SQL ident quoting, per-tab editor caches, VCS job panic | core/edition.rs, language.rs, plugins.rs, lsp.rs, run.rs, syntax.rs, debug_state.rs, file_ops.rs, new_project.rs, state.rs, terminal.rs, vcs.rs, db_ui.rs, isolation_tests.rs, core+app Cargo.toml, ui editor_view/structure/icons/run_configurations, ui tests |
+| (uncommitted) | Crate split: `daedalus-core` → `daedalus-lang` (edition, language, buffer, syntax, outline, index, project, intellisense, servers hints, templates, file_ops, ls_nav; owns build.rs, grammars, `queries/`) + `daedalus-services` (lsp, server_registry, ls_server, dap, vcs, run, terminal, database, structure, new_project, config, settings, welcome) + `daedalus-core` (state, command, reducers; re-exports both). Moves: `ColumnUnit`→buffer, `ServerCandidate`→servers, `which`→lsp, `read_git_branch`→vcs, `ConsoleKind/Line`→run, `PluginsConfig`→config, `edition::has_tool_window`→`WindowId::in_edition`, folder listing → `project::subfolders`. Test override `edition::all_languages()` guard. New `tests/architecture.rs`. |
+| (uncommitted) | Native servers, purge, gates: removed every server download/installer (`servers.rs` is install hints only; `InstallServer`/`ServerInstalled`/`InstallLanguageServer`/`DismissInstall`, `ServerPhase::Installing`, install banner gone); `daedalus-ls` is the default server (`server_registry::ordered` puts it first; PATH servers only when picked) and gains definition, hover, references, rename, syntax-error diagnostics via new `ls_nav` (workspace scan: no symlinks, depth/count/size caps). Purged Maze Solver template, Labyrinth settings/config (`LabyrinthConfig`, `MazeEngine`, `SettingsPage::Labyrinth`, `StructurePage::Labyrinth`), `placeholder.rs`/`AppState::placeholder`/`DAEDALUS_SAMPLE`; Re-run on save moved to `config.build.rerun_on_save`. Folders renamed `daedalusIDEA-<slug>` → `daedalus-<slug>` with one-time move (`Dirs::adopt`, `LEGACY_DIR`); packaging names `daedalus-<slug>`. Security: regular files only + bounded read on open, `file_templates::clean_extension`, new-window path check. Deps: rusqlite 0.32 → 0.41 (SQLite CVE); crates `publish = false`. Gates: `scripts/check` (fmt, clippy -D warnings, tests, cargo-deny via `deny.toml`, cargo-audit via `.cargo/audit.toml`); `../scripts/check-all --gates`. |
+| (uncommitted) | New Project wizard in IntelliJ IDEA style (3 steps kept): sidebar New Project (Language buttons → `Template::primary_for`) / Empty Project / Generators by language (`new_project::generator_groups`), file tree preview (`preview_tree`), IDEA form (Build system buttons, Advanced Settings, recent locations, Open in this/new window). New `config.new_project` (`NewProjectConfig`, remembered via `new_project::remember`), `WizardAction::{SelectNewProject, PickLanguage, SetEmptyLanguage, ToggleAdvanced, SetNewWindow}`, effect `Command::OpenInNewWindow` (app spawns `current_exe`). 21 generator starters (Spring Boot, JavaFX, Ktor, Groovy, Express, TS lib, ASP.NET, C++ lib, Axum, Rust lib, FastAPI, Flask, Sinatra, LÖVE, Gin, Cobra, Flutter, SwiftUI, Compose stack, Terraform, Ansible), edition-gated by language; a starter's own README.md replaces the default one. |
+| (uncommitted) | LSP registry + bundled server + File and Code Templates: `server_registry` (langserver.org names/links, order = edition list → `daedalus-ls`, user choice first via `config.lsp.preferred`); new bin `daedalus-ls` (`daedalus-app/src/bin`, logic in `core::ls_server`: outline symbols, folding, keyword/word completion, TODO hints; edition-gated); `file_templates` (JetBrains-style `${VAR}` + `#if/#else/#end`, built-ins per edition, user copies in `config.file_templates`); new commands `SetPreferredServer`, `SaveFileTemplate`, `RemoveFileTemplate`, `NewFromTemplate`; Settings pages Language Servers and Editor › File and Code Templates; New › From Template. |
+| (uncommitted) | Editions cut to 10: C + Assembly merged into `cpp` (Daedalus C/C++ & Assembly), Ruby + Lua into `scripting` (Daedalus Scripting); Embedded and Functional archived. Title bar shows only the logo (edition name on hover); edition-aware UI tests | packaging/editions.tsv, app+core Cargo.toml features, core/edition.rs, core/tests/edition_isolation.rs, ui/main_window.rs, ui/theme.rs, ui tests |
 | (uncommitted) | Editions phase 3: `rusqlite` optional behind core feature `database` (daedalus-app default; `edition-devops` enables it). Edition builds use `--no-default-features`, so only DevOps + all-languages link SQLite; build.rs warns otherwise. App starts maximized (fixes black strip at 150% scale) | core/Cargo.toml, core/database.rs, core/edition.rs, core/build.rs, app/Cargo.toml, app/main.rs, scripts, docs/Editions.md |
 | (uncommitted) | Packaging: `dist` profile, scripts/package-{linux,macos,windows.ps1}, packaging/ (icons, .desktop, Info.plist, Inno Setup), GitHub Actions release workflow; Windows release builds hide the console. See [[Packaging]] | Cargo.toml, app/main.rs, scripts, packaging, .github |
 | (uncommitted) | SECURITY: servers + TypeScript lib never loaded from the project; downloads https-only. New `Command::RunCurrentFile` (Ctrl+Shift+F10, `run::file_launch`, ~45 extensions + #!) | core/lsp, core/servers, core/run, core/command, core/state, ui/actions |

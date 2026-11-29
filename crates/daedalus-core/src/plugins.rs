@@ -1,4 +1,4 @@
-//! Plugins: the integrations daedalusIDEA drives — language servers, debug
+//! Plugins: the integrations Daedalus drives — language servers, debug
 //! adapters, build tools and the bundled engines — with what was found on
 //! this machine. Nothing is downloaded by the IDE itself: Install types the
 //! documented install command into a Terminal tab for the user to run.
@@ -6,8 +6,6 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Serialize};
 
 use crate::dap::AdapterKind;
 use crate::language::Language;
@@ -42,7 +40,7 @@ impl PluginCategory {
             Self::BuildTools => "Build tools",
             Self::Database => "Database",
             Self::Profiling => "Profiling",
-            Self::Daedalus => "Maze & Daedalus",
+            Self::Daedalus => "Built in",
         }
     }
 }
@@ -103,8 +101,11 @@ macro_rules! lsp {
 /// then the server-only languages (see [`crate::more_languages`]), then
 /// the rest.
 pub fn catalog() -> &'static [PluginDef] {
-    static ALL: std::sync::OnceLock<Vec<PluginDef>> = std::sync::OnceLock::new();
-    ALL.get_or_init(|| {
+    // One filtered list per edition id (0 = all languages); the binary only
+    // ever builds its own, unit tests switch editions.
+    static BY_EDITION: [std::sync::OnceLock<Vec<PluginDef>>; 256] =
+        [const { std::sync::OnceLock::new() }; 256];
+    BY_EDITION[crate::edition::language_edition_id() as usize].get_or_init(|| {
         let fixed = fixed_catalog();
         let split = fixed
             .iter()
@@ -113,8 +114,46 @@ pub fn catalog() -> &'static [PluginDef] {
         let mut all = fixed[..split].to_vec();
         all.extend(Language::every().filter_map(extra_plugin));
         all.extend_from_slice(&fixed[split..]);
+        all.retain(in_edition);
         all
     })
+}
+
+/// The languages a tool (not a language server) serves; empty = every
+/// edition (git, the sampler).
+fn tool_languages(def: &PluginDef) -> &'static [Language] {
+    use Language::*;
+    const NATIVE: &[Language] = &[C, Cpp, Rust, Go];
+    const JVM: &[Language] = &[Java, Kotlin];
+    const WEB: &[Language] = &[JavaScript, TypeScript, Html, Css, Scss, Less, Vue, Svelte];
+    match def.probe {
+        Probe::Lsp(_) => &[],
+        Probe::Adapter(AdapterKind::Gdb | AdapterKind::LldbDap) => NATIVE,
+        Probe::Adapter(AdapterKind::Debugpy) => &[Python],
+        Probe::Exe(_) | Probe::Bundled => match def.id {
+            "build-cargo" => &[Rust],
+            "build-gradle" | "build-maven" | "prof-jvm" => JVM,
+            "build-go" => &[Go],
+            "build-npm" => WEB,
+            "build-uv" => &[Python],
+            _ => &[],
+        },
+    }
+}
+
+/// Whether `def` belongs to this edition: a language server, debugger or
+/// build tool shows only where its languages do (no gdb or clangd in the
+/// Java edition), SQLite only where the Database window is mounted.
+pub fn in_edition(def: &PluginDef) -> bool {
+    if def.id == "db-sqlite" {
+        return crate::WindowId::Database.in_edition();
+    }
+    if let Probe::Lsp(l) = def.probe {
+        // clangd serves C and C++; the TypeScript server serves JavaScript.
+        return crate::lsp::family_in_edition(l);
+    }
+    let langs = tool_languages(def);
+    langs.is_empty() || crate::edition::allows_any(langs)
 }
 
 /// The Plugins row for a server-only language. Built once per run, so
@@ -122,12 +161,10 @@ pub fn catalog() -> &'static [PluginDef] {
 fn extra_plugin(lang: Language) -> Option<PluginDef> {
     let l = lang.extra()?;
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let recipe = crate::servers::recipe(lang);
-    let how = if recipe.is_automatic() {
-        format!("Install sets it up: {}.", recipe.describe())
-    } else {
-        recipe.describe()
-    };
+    let how = format!(
+        "Built-in support from Daedalus Basic. For more, install it yourself: {}",
+        crate::servers::recipe(lang).describe()
+    );
     let note = if l.note.is_empty() {
         how
     } else {
@@ -167,7 +204,7 @@ fn fixed_catalog() -> &'static [PluginDef] {
             Language::Kotlin,
             "Completion and diagnostics for Kotlin and Gradle Kotlin scripts.",
             "",
-            "Install downloads kotlin-language-server (runs on Java). kotlin-lsp on PATH is used too.",
+            "Install kotlin-language-server or kotlin-lsp yourself and put it on PATH; select it in Settings › Language Servers. Daedalus Basic is the default.",
             "kotlin"
         ),
         lsp!(
@@ -176,7 +213,7 @@ fn fixed_catalog() -> &'static [PluginDef] {
             Language::Java,
             "Completion, navigation and compiler diagnostics for Maven and Gradle projects.",
             "",
-            "Install downloads Eclipse JDT LS (needs Java 21 and Python 3).",
+            "Install Eclipse JDT LS (jdtls, needs Java 21) yourself and put it on PATH; select it in Settings › Language Servers. Daedalus Basic is the default.",
             "java"
         ),
         lsp!(
@@ -212,7 +249,7 @@ fn fixed_catalog() -> &'static [PluginDef] {
             Language::Cpp,
             "clangd with background indexing; reads compile_commands.json.",
             "",
-            "Install puts LLVM's clangd build from PyPI into the IDE's folder (no root needed).",
+            "Install clangd from your package manager; select it in Settings › Language Servers. Daedalus Basic is the default.",
             "cpp"
         ),
         lsp!(
@@ -284,7 +321,7 @@ fn fixed_catalog() -> &'static [PluginDef] {
             Language::Markdown,
             "Document outline, link completion and broken-link diagnostics.",
             "",
-            "Install downloads marksman from its GitHub releases.",
+            "Install marksman from its GitHub releases and put it on PATH; select it in Settings › Language Servers. Daedalus Basic is the default.",
             "markdown"
         ),
         PluginDef {
@@ -442,11 +479,11 @@ fn fixed_catalog() -> &'static [PluginDef] {
             badge: "java",
         },
         PluginDef {
-            id: "daedalus-labyrinth",
-            name: "Daedalus Labyrinth",
+            id: "daedalus-basic",
+            name: "Daedalus Basic",
             vendor: "bundled",
             category: Daedalus,
-            description: "Maze engine and grid settings (Settings › Labyrinth), passed to runs as DAEDALUS_* variables; re-run on save.",
+            description: "The built-in language server for this edition's languages: outline, completion, go to definition, hover, references, rename and syntax errors. Nothing to download.",
             probe: Probe::Bundled,
             install: "",
             note: "",
@@ -581,19 +618,7 @@ fn version_line(program: &Path, args: &[&str], timeout: Duration) -> Option<Stri
     Some(line.chars().take(80).collect())
 }
 
-/// Persisted plugin switches.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PluginsConfig {
-    /// Ids of switched-off plugins.
-    pub disabled: Vec<String>,
-}
-
-impl PluginsConfig {
-    pub fn is_enabled(&self, id: &str) -> bool {
-        !self.disabled.iter().any(|d| d == id)
-    }
-}
+pub use crate::config::PluginsConfig;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PluginTab {
@@ -694,14 +719,19 @@ impl crate::state::AppState {
             }
             PluginAction::Install(id) => {
                 let Some(def) = find(&id) else { return };
-                // Language servers install in the background into the IDE's
-                // own folder, then start; nothing to type.
+                // The IDE never downloads language servers: say how to
+                // get one; Daedalus Basic serves the language meanwhile.
                 if let Probe::Lsp(lang) = def.probe
-                    && crate::servers::recipe(lang).is_automatic()
+                    && def.install.is_empty()
                 {
-                    if let Some(fx) = self.install_server_pub(lang) {
-                        self.effects.push(fx);
-                    }
+                    self.report(
+                        format!(
+                            "{}: {}",
+                            lang.display_name(),
+                            crate::servers::recipe(lang).describe()
+                        ),
+                        false,
+                    );
                     return;
                 }
                 if def.install.is_empty() {
@@ -774,6 +804,8 @@ mod tests {
 
     #[test]
     fn every_server_family_has_a_plugin() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         for lang in Language::every() {
             if !crate::lsp::candidates(lang).is_empty() {
                 assert!(lsp_plugin(lang).is_some(), "{lang:?}");
@@ -788,6 +820,8 @@ mod tests {
 
     #[test]
     fn filters_by_tab_category_and_query() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let mut v = PluginsView::default();
         assert_eq!(v.visible().len(), catalog().len());
         assert_eq!(v.count(PluginTab::Installed), 0, "nothing before a scan");

@@ -82,12 +82,7 @@ impl DaedalusApp {
             .and_then(|v| v.parse::<f32>().ok())
             .map(|ppp| ppp / cc.egui_ctx.native_pixels_per_point().unwrap_or(1.0))
             .unwrap_or(1.0);
-        // `DAEDALUS_SAMPLE=1`: the Main-window artboard's sample project (layout checks).
-        let mut state = if std::env::var_os("DAEDALUS_SAMPLE").is_some() {
-            AppState::placeholder()
-        } else {
-            AppState::default()
-        };
+        let mut state = AppState::default();
         let config_path = config::config_path();
         match config_path.as_deref().map(Config::load) {
             Some(Ok(c)) => state.config = c,
@@ -520,7 +515,9 @@ impl DaedalusApp {
                 if self.lsp.contains_key(&language) {
                     return;
                 }
-                let Some(spec) = daedalus_core::lsp::find_server_in(language, Some(&root)) else {
+                let preferred = self.state.config.lsp.preferred_for(language);
+                let Some(spec) = daedalus_core::lsp::find_server_preferring(language, preferred)
+                else {
                     self.bus.push(Command::ServerState {
                         language,
                         name: String::new(),
@@ -548,25 +545,6 @@ impl DaedalusApp {
                 }
             }
             Command::StopLanguageServer => self.stop_servers(),
-            Command::InstallLanguageServer(language) => {
-                let started = self.spawn_job(ctx, "install-server", move |send| {
-                    use daedalus_core::servers;
-                    let result = servers::managed_dir()
-                        .ok_or_else(|| "no user data folder to install into".to_owned())
-                        .and_then(|dir| {
-                            let steps =
-                                servers::plan(language, &dir, daedalus_core::lsp::locate_exe)?;
-                            servers::run_steps(&steps)
-                        });
-                    send(Command::ServerInstalled { language, result })
-                });
-                if let Err(e) = started {
-                    self.bus.push(Command::ServerInstalled {
-                        language,
-                        result: Err(e),
-                    });
-                }
-            }
             Command::LspInsight {
                 language,
                 kind,
@@ -615,8 +593,12 @@ impl DaedalusApp {
                 }
                 self.vcs_inflight = true;
                 let started = self.spawn_job(ctx, "vcs", move |send| {
-                    let snap =
-                        daedalus_core::vcs::snapshot(&root, daedalus_core::git_ui::LOG_LIMIT);
+                    // Always answer: without VcsLoaded the in-flight flag
+                    // stays set and Version Control never refreshes again.
+                    let snap = std::panic::catch_unwind(|| {
+                        daedalus_core::vcs::snapshot(&root, daedalus_core::git_ui::LOG_LIMIT)
+                    })
+                    .unwrap_or_else(|_| Err("reading the repository failed".into()));
                     send(Command::VcsLoaded(Box::new(snap)));
                 });
                 if let Err(e) = started {
@@ -798,6 +780,36 @@ impl DaedalusApp {
                             .spawn(move || child.wait());
                     }
                     Err(e) => self.state.report(format!("Cannot run {opener}: {e}"), true),
+                }
+            }
+            Command::OpenInNewWindow(path) => {
+                // Only an existing absolute path: the new process takes it as
+                // its one argument, never as an option.
+                if !path.is_absolute() || !path.exists() {
+                    self.state.report(
+                        format!("Cannot open {} in a new window", path.display()),
+                        true,
+                    );
+                    return;
+                }
+                let started = std::env::current_exe().and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .arg(&path)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                });
+                match started {
+                    // Reap it so it does not linger as a zombie.
+                    Ok(mut child) => {
+                        let _ = std::thread::Builder::new()
+                            .name("daedalus-window".into())
+                            .spawn(move || child.wait());
+                    }
+                    Err(e) => self
+                        .state
+                        .report(format!("Cannot open a new window: {e}"), true),
                 }
             }
             Command::SpawnTerminal {

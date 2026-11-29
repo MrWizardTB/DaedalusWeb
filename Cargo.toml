@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/daedalus-core", "crates/daedalus-ui", "crates/daedalus-app"]
+members = [
+    "crates/daedalus-lang",
+    "crates/daedalus-services",
+    "crates/daedalus-core",
+    "crates/daedalus-ui",
+    "crates/daedalus-app",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +15,8 @@ rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+daedalus-lang = { path = "crates/daedalus-lang" }
+daedalus-services = { path = "crates/daedalus-services" }
 daedalus-core = { path = "crates/daedalus-core" }
 daedalus-ui = { path = "crates/daedalus-ui" }
 eframe = "0.37"
@@ -24,7 +32,7 @@ tree-sitter = "0.27"
 # Network (fetch/push/clone) goes through the git CLI, so libgit2 builds without TLS/SSH.
 git2 = { version = "0.20", default-features = false }
 # SQLite is compiled in: no system libsqlite3 needed.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 tree-sitter-rust = "0.24"
 tree-sitter-python = "0.25"
 tree-sitter-typescript = "0.23"

@@ -7,8 +7,8 @@ use daedalus_core::git_ui::DiffView;
 use daedalus_core::{AppState, Command, CommandBus, DiffAction};
 use egui::{Align2, Color32, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::windows::modal;
 use crate::theme;
+use crate::windows::modal;
 
 const LINE_H: f32 = 20.0;
 const GUTTER_W: f32 = 44.0;

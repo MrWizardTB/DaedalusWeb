@@ -1,4 +1,4 @@
-//! Icons. Most come from the daedalusIDEA icon pack (`assets/icons`): the
+//! Icons. Most come from the Daedalus icon pack (`assets/icons`): the
 //! `ui/` set is 24×24 stroke art in `currentColor`, rasterized white and
 //! tinted at paint time; the `languages/` set is full-colour file-type
 //! badges. A few shapes the pack lacks (logo, chevrons, window controls)
@@ -329,9 +329,11 @@ pub fn icon_rect(center: Pos2, size: f32) -> Rect {
 
 // ---- SVG rasterization ----------------------------------------------------------
 
-/// Rasterized textures by (icon key, pixel size).
+/// Rasterized textures by (SVG bytes address, pixel size). Every icon is a
+/// distinct `'static` byte slice, so its address identifies it without
+/// formatting a string key for each icon on every frame.
 #[derive(Clone, Default)]
-struct Cache(HashMap<(String, u32), Option<TextureHandle>>);
+struct Cache(HashMap<(usize, u32), Option<TextureHandle>>);
 
 fn paint_svg(
     painter: &Painter,
@@ -343,7 +345,8 @@ fn paint_svg(
     let size = rect.width().min(rect.height());
     let ctx = painter.ctx();
     let px = (size * ctx.pixels_per_point()).round().clamp(1.0, 512.0) as u32;
-    let key = (format!("{key:?}"), px);
+    let key_name = || format!("{key:?}");
+    let key = (bytes.as_ptr() as usize, px);
     let id = egui::Id::unique("daedalus_icon_cache");
     let cached = ctx.data(|d| d.get_temp::<Cache>(id).and_then(|c| c.0.get(&key).cloned()));
     let tex = match cached {
@@ -351,7 +354,7 @@ fn paint_svg(
         None => {
             let tex = rasterize(bytes, px).map(|img| {
                 ctx.load_texture(
-                    format!("icon:{}@{px}", key.0),
+                    format!("icon:{}@{px}", key_name()),
                     img,
                     egui::TextureOptions::LINEAR,
                 )

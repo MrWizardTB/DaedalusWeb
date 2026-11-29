@@ -180,6 +180,10 @@ fn structure_lists_members_and_jumps() {
     state.apply(Command::OpenFile(root.join("ThreadSolver.kt")));
     state.apply(Command::ShowWindow(WindowId::Structure));
     let mut h = Harness::new(state);
+    if !daedalus_core::edition::allows(daedalus_core::Language::Kotlin) {
+        assert!(!h.has("7 members · 2 classes"), "no Kotlin outline here");
+        return;
+    }
     for s in [
         "Structure",
         "ThreadSolver.kt",
@@ -209,6 +213,10 @@ fn structure_lists_members_and_jumps() {
 
 #[test]
 fn database_shows_tables_and_runs_sql() {
+    // Not mounted in every edition.
+    if !WindowId::Database.in_edition() {
+        return;
+    }
     let dir = tmp("db");
     std::fs::create_dir_all(dir.join("data")).unwrap();
     let db = dir.join("data/maze.sqlite");
@@ -258,6 +266,10 @@ fn database_shows_tables_and_runs_sql() {
 #[cfg(unix)]
 #[test]
 fn gradle_lists_tasks_and_runs_one() {
+    // Not mounted in every edition.
+    if !WindowId::Gradle.in_edition() {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt;
     let dir = tmp("gradle");
     std::fs::create_dir_all(dir.join("gradle/wrapper")).unwrap();
@@ -427,24 +439,31 @@ fn plugins_lists_detects_installs_and_disables() {
         "Missing (",
         "Languages",
         "Debugging",
-        "Maze & Daedalus",
-        "Rust (rust-analyzer)",
-        "HTML Language Server",
+        "Built in",
     ] {
         assert!(h.has(s), "{s:?} missing: {:?}", h.texts);
     }
-    // Install is offered only when its toolchain is here; otherwise the
-    // row says what is missing.
-    assert!(
-        h.has("Not found · Install sets it up: rustup component add rust-analyzer")
-            || h.has("Not found · Installing needs rustup, which was not found"),
-        "{:?}",
-        h.texts
-    );
-    assert!(h.has("installed · Install sets language servers up in the background"));
+    // Only this edition's servers and debuggers are listed.
+    for (row, lang) in [
+        ("Rust (rust-analyzer)", daedalus_core::Language::Rust),
+        ("HTML Language Server", daedalus_core::Language::Html),
+        ("C & C++ (clangd)", daedalus_core::Language::Cpp),
+    ] {
+        assert_eq!(h.has(row), daedalus_core::edition::allows(lang), "{row}");
+    }
+    // The IDE never installs servers itself: a missing one shows the
+    // command for the user to run.
+    assert!(!h.has("Install sets it up") && !h.has("Installing"));
+    assert!(h.has("Daedalus never downloads language servers"));
 
     h.click("Debugging");
     assert!(!h.has("Rust (rust-analyzer)"));
+    use daedalus_core::Language::{C, Cpp, Go, Rust};
+    if !daedalus_core::edition::allows_any(&[C, Cpp, Go, Rust]) {
+        // gdb and lldb debug native code only; editions without it lack them.
+        assert!(!h.exact("GDB Debugger") && !h.exact("LLDB Debugger"));
+        return;
+    }
     assert!(h.exact("GDB Debugger"));
     assert!(h.has("GNU gdb (Ubuntu 15.1) 15.1 · /usr/bin/gdb"));
     assert!(h.exact("Installed"));
@@ -493,49 +512,42 @@ fn plugins_lists_detects_installs_and_disables() {
 }
 
 #[test]
-fn plugin_install_runs_in_background_and_disabled_server_is_skipped() {
+fn plugin_install_is_typed_for_the_user_and_disabled_server_is_skipped() {
     use daedalus_core::PluginAction;
-    use daedalus_core::state::ServerPhase;
     let mut state = AppState::default();
     state.welcome = false;
-    // A language server installs in the background: nothing is typed.
+    if !daedalus_core::edition::allows(daedalus_core::Language::Go) {
+        // Another edition's server is never installed.
+        let fx = state.apply(Command::Plugin(PluginAction::Install("lsp-go".into())));
+        assert!(fx.is_empty() && !state.servers.contains_key(&daedalus_core::Language::Go));
+        return;
+    }
+    // The IDE downloads nothing: Install types the command into a new
+    // Terminal tab for the user to run, and starts no install of its own.
+    let before = state.terminals.sessions.len();
     let fx = state.apply(Command::Plugin(PluginAction::Install("lsp-go".into())));
+    assert_eq!(state.terminals.sessions.len(), before + 1);
     assert!(
         fx.iter().any(|c| matches!(
             c,
-            Command::InstallLanguageServer(daedalus_core::Language::Go)
+            Command::TerminalInput { bytes, .. }
+                if bytes.starts_with(b"go install golang.org/x/tools/gopls")
         )),
         "{fx:?}"
     );
-    assert!(
-        !fx.iter()
-            .any(|c| matches!(c, Command::TerminalInput { .. }))
-    );
-    assert!(matches!(
-        state.servers[&daedalus_core::Language::Go].phase,
-        ServerPhase::Installing(ref w) if w == "go install golang.org/x/tools/gopls@latest"
-    ));
-    // A failed install says why and can be retried.
-    state.apply(Command::ServerInstalled {
-        language: daedalus_core::Language::Go,
-        result: Err("go failed: no network".into()),
-    });
-    assert!(matches!(
-        state.servers[&daedalus_core::Language::Go].phase,
-        ServerPhase::Missing(ref w) if w.contains("no network")
-    ));
-    assert!(state.status.error);
+    assert!(!state.servers.contains_key(&daedalus_core::Language::Go));
 
-    // Copy steps for a plugin without a one-line installer.
+    // Copy steps for a plugin without a one-line installer (Java's only).
     state.apply(Command::Plugin(PluginAction::CopyInstall(
         "lsp-java".into(),
     )));
-    assert!(
+    assert_eq!(
         state
             .clipboard_out
             .as_deref()
             .unwrap_or("")
-            .contains("JDT LS")
+            .contains("JDT LS"),
+        daedalus_core::edition::allows(daedalus_core::Language::Java)
     );
 
     // A disabled language server is not started when a project opens.
@@ -570,6 +582,10 @@ fn plugin_install_runs_in_background_and_disabled_server_is_skipped() {
 
 #[test]
 fn maven_window_shows_pom_and_runs_a_phase() {
+    // Not mounted in every edition.
+    if !WindowId::Maven.in_edition() {
+        return;
+    }
     let dir = tmp("maven");
     std::fs::write(
         dir.join("pom.xml"),
@@ -631,7 +647,7 @@ fn maven_window_shows_pom_and_runs_a_phase() {
 }
 
 #[test]
-fn web_file_offers_one_click_server_install_and_comments() {
+fn web_file_has_no_install_bar_and_comments() {
     use daedalus_core::Language;
     use daedalus_core::state::ServerPhase;
     let root = tmp("web");
@@ -640,6 +656,14 @@ fn web_file_offers_one_click_server_install_and_comments() {
     state.welcome = false;
     state.apply(Command::OpenProject(root.clone()));
     let fx = state.apply(Command::OpenFile(root.join("index.html")));
+    if !daedalus_core::edition::allows(daedalus_core::Language::Html) {
+        assert!(
+            !fx.iter()
+                .any(|c| matches!(c, Command::StartLanguageServer { .. }))
+        );
+        let _ = std::fs::remove_dir_all(root);
+        return;
+    }
     assert!(
         fx.iter().any(|c| matches!(
             c,
@@ -656,35 +680,11 @@ fn web_file_offers_one_click_server_install_and_comments() {
         name: String::new(),
         phase: ServerPhase::Missing(daedalus_core::lsp::install_hint(Language::Html)),
     });
+    // No install bar: Daedalus Basic covers the language, and the IDE
+    // never offers to download a server.
     let mut h = Harness::new(state);
     h.settle();
-    assert!(
-        h.has("HTML: no language server, so no completion, hover or error checking."),
-        "{:?}",
-        h.texts
-    );
-    // Install: runs in the background, nothing to type.
-    h.click("Install");
-    assert!(matches!(
-        h.state.servers[&Language::Html].phase,
-        ServerPhase::Installing(_)
-    ));
-    assert!(h.has("Installing HTML support (npm install vscode-langservers-extracted)…"));
-    // Done: the server starts and the bar goes away.
-    let fx = h.state.apply(Command::ServerInstalled {
-        language: Language::Html,
-        result: Ok(()),
-    });
-    assert!(fx.iter().any(|c| matches!(
-        c,
-        Command::StartLanguageServer {
-            language: Language::Html,
-            ..
-        }
-    )));
-    h.settle();
-    assert!(!h.has("no language server"));
-    assert!(h.state.status.activity.contains("HTML support installed"));
+    assert!(!h.has("no language server") && !h.has("Installing"));
 
     // Ctrl+/ comments the caret's line the HTML way.
     let line_comment = daedalus_ui::actions::keymap()

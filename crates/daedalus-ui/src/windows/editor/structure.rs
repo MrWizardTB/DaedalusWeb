@@ -2,6 +2,8 @@
 //! with kind badges (C class, ƒ function, ● field), nesting, a filter,
 //! sort and fields toggles; click jumps to the declaration.
 
+use std::sync::Arc;
+
 use daedalus_core::outline::{self, Member, MemberKind};
 use daedalus_core::{AppState, Command, CommandBus, StructureViewAction, WindowId};
 use egui::{Align2, Color32, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
@@ -25,22 +27,23 @@ fn badge(kind: MemberKind) -> (&'static str, Color32) {
     }
 }
 
-/// Members of the active tab, cached per buffer version.
-pub(crate) fn members_of(ui: &Ui, state: &AppState) -> Option<(String, Vec<Member>)> {
+/// Members of the active tab, cached per tab and buffer version. Shared
+/// (`Arc`), so the Structure window and the breadcrumbs do not copy the
+/// list every frame.
+pub(crate) fn members_of(ui: &Ui, state: &AppState) -> Option<(String, Arc<Vec<Member>>)> {
     let i = state.active_editor?;
     let tab = state.editors.get(i)?;
     let syntax = tab.syntax.as_ref()?;
-    let key = egui::Id::unique(("structure_cache", i));
+    let key = crate::editor_view::tab_key(tab, i).with("structure_cache");
     let version = tab.buffer.version();
-    let cached: Option<(u64, String, Vec<Member>)> = ui.data(|d| d.get_temp(key));
-    if let Some((v, title, m)) = cached
+    let cached: Option<(u64, Arc<Vec<Member>>)> = ui.data(|d| d.get_temp(key));
+    if let Some((v, m)) = cached
         && v == version
-        && title == tab.title
     {
-        return Some((title, m));
+        return Some((tab.title.clone(), m));
     }
-    let m = outline::members(tab.language, syntax, tab.buffer.rope());
-    ui.data_mut(|d| d.insert_temp(key, (version, tab.title.clone(), m.clone())));
+    let m = Arc::new(outline::members(tab.language, syntax, tab.buffer.rope()));
+    ui.data_mut(|d| d.insert_temp(key, (version, Arc::clone(&m))));
     Some((tab.title.clone(), m))
 }
 

@@ -61,6 +61,20 @@ pub enum Placement {
 }
 
 impl WindowId {
+    /// Whether this window exists in this edition (optional tool windows:
+    /// Gradle, Maven, Database).
+    pub fn in_edition(self) -> bool {
+        let key = match self {
+            Self::Gradle => "gradle",
+            Self::Maven => "maven",
+            // SQLite is only compiled in with the `database` feature.
+            Self::Database if !cfg!(feature = "database") => return false,
+            Self::Database => "database",
+            _ => return true,
+        };
+        crate::edition::tool_window_mounted(key)
+    }
+
     pub const ALL: [Self; 20] = [
         Self::Welcome,
         Self::NewProject,
@@ -423,9 +437,17 @@ pub enum WizardAction {
     SetBuild(usize),
     SetJdk(String),
     SetKotlin(String),
-    ToggleMazeStarter,
     ToggleSampleTests,
     ToggleGit,
+    /// Sidebar "New Project" entry.
+    SelectNewProject,
+    /// "New Project" Language button.
+    PickLanguage(&'static str),
+    /// Language of an Any Language project (Details).
+    SetEmptyLanguage(Option<&'static str>),
+    ToggleAdvanced,
+    /// Open the created project in a new window instead of this one.
+    SetNewWindow(bool),
     Create,
 }
 
@@ -454,17 +476,15 @@ pub enum StructurePage {
     Libraries,
     Artifacts,
     Sdks,
-    Labyrinth,
 }
 
 impl StructurePage {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Project,
         Self::Modules,
         Self::Libraries,
         Self::Artifacts,
         Self::Sdks,
-        Self::Labyrinth,
     ];
 
     pub fn title(self) -> &'static str {
@@ -474,7 +494,6 @@ impl StructurePage {
             Self::Libraries => "Libraries",
             Self::Artifacts => "Artifacts",
             Self::Sdks => "SDKs",
-            Self::Labyrinth => "Daedalus Labyrinth",
         }
     }
 }
@@ -763,6 +782,22 @@ pub enum Command {
         id: &'static str,
         value: SettingValue,
     },
+    /// Settings › Language Servers: try `exe` first for `language`'s
+    /// family (`None`: the built-in order). Edits the draft.
+    SetPreferredServer {
+        language: Language,
+        exe: Option<String>,
+    },
+    /// Settings › File and Code Templates: save `template` in place of the
+    /// user template `old_name` (or as a copy of that built-in). Draft only.
+    SaveFileTemplate {
+        old_name: String,
+        template: crate::file_templates::UserTemplate,
+    },
+    /// Delete a user template, or reset a changed built-in. Draft only.
+    RemoveFileTemplate(String),
+    /// File › New › template name: ask for a name, then create the file.
+    NewFromTemplate(String),
     /// Commit the draft (dialog stays open).
     ApplySettings,
     /// Commit the draft and close the dialog.
@@ -799,18 +834,6 @@ pub enum Command {
         language: Language,
         caps: crate::lsp::ServerCaps,
     },
-    /// Install the missing server for this language (the editor's banner,
-    /// the Plugins window). Runs in the background, then starts it.
-    InstallServer(Language),
-    /// Effect: run the install for this language family.
-    InstallLanguageServer(Language),
-    /// The background install finished.
-    ServerInstalled {
-        language: Language,
-        result: Result<(), String>,
-    },
-    /// Hide the "install a server" banner for this language this session.
-    DismissInstall(Language),
     SetProblemsScope(ProblemsScope),
     /// Open a file at a diagnostic's position (column in server units).
     JumpToDiagnostic {
@@ -830,6 +853,8 @@ pub enum Command {
     /// A creation step started.
     CreateProgress(String),
     CreateFinished(Result<PathBuf, String>),
+    /// Effect: start another IDE window on this path (a project or a file).
+    OpenInNewWindow(PathBuf),
     // Project Structure
     Structure(StructureAction),
     /// Look up toolchains on PATH (effect for the app layer, on a thread).

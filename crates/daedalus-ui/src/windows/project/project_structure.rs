@@ -3,13 +3,12 @@
 //! PATH (ProjectStructure artboard). Name and language level are editable
 //! for Cargo and Gradle projects; Apply rewrites just those lines.
 
-use daedalus_core::settings::SettingsPage;
 use daedalus_core::{AppState, Command, CommandBus, StructureAction, StructurePage, WindowId};
 use egui::{Align, Align2, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::windows::modal;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
 const NAV_W: f32 = 220.0;
 const LINE: egui::Color32 = theme::BG_BUTTON;
@@ -63,7 +62,6 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             bui.add_space(6.0);
             match (st.page, &st.model) {
                 (StructurePage::Sdks, _) => sdks(&mut bui, state, &mut cmds),
-                (StructurePage::Labyrinth, _) => labyrinth(&mut bui, state, &mut cmds),
                 (_, None) => {
                     widgets::text(
                         &mut bui,
@@ -371,29 +369,5 @@ fn sdks(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
                 .collect(),
             "No toolchains",
         ),
-    }
-}
-
-fn labyrinth(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
-    let l = &state.config.labyrinth;
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let yes = |b: bool| if b { "On" } else { "Off" };
-    let rows = [
-        ("Maze engine", format!("{:?}", l.engine)),
-        ("Grid", format!("{} × {}", l.grid_width, l.grid_height)),
-        ("Re-run on save", yes(l.rerun_on_save).to_owned()),
-        ("Show dead ends", yes(l.show_dead_ends).to_owned()),
-        (
-            "Highlight shortest path",
-            yes(l.highlight_shortest_path).to_owned(),
-        ),
-    ];
-    let n = rows.len();
-    for (i, (k, v)) in rows.iter().enumerate() {
-        widgets::kv_row(ui, k, v, false, i + 1 == n, LINE);
-    }
-    ui.add_space(16.0);
-    if widgets::button(ui, ButtonKind::Secondary, "Configure in Settings…").clicked() {
-        cmds.push(Command::ShowSettingsPage(SettingsPage::Labyrinth));
     }
 }

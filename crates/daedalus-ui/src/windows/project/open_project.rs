@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use daedalus_core::{AppState, BrowsePurpose, Command, CommandBus, WizardAction};
 use egui::{Align2, Id, ScrollArea, Sense, Ui, pos2, vec2};
 
-use crate::windows::modal;
 use crate::icons::{self, Icon};
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
 #[derive(Clone, Default)]
 struct DialogState {
@@ -34,15 +34,7 @@ fn expand(path: &str) -> PathBuf {
 }
 
 fn list(dir: &Path) -> Result<Vec<String>, String> {
-    let mut dirs: Vec<String> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
-        .collect();
-    dirs.sort_by_key(|n| n.to_lowercase());
-    Ok(dirs)
+    daedalus_core::project::subfolders(dir)
 }
 
 pub fn show(ctx: &egui::Context, state: &AppState, purpose: BrowsePurpose, bus: &mut CommandBus) {

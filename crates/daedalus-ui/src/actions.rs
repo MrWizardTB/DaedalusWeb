@@ -107,7 +107,7 @@ fn for_edition(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
         match e {
             MenuEntry::Action(a)
                 if matches!(a.command, Command::ShowWindow(w)
-                    if !daedalus_core::edition::has_tool_window(w)) => {}
+                    if !w.in_edition()) => {}
             MenuEntry::Submenu(name, v) => out.push(MenuEntry::Submenu(name, for_edition(v))),
             MenuEntry::Separator
                 if out.is_empty() || matches!(out.last(), Some(MenuEntry::Separator)) => {}
@@ -482,7 +482,8 @@ mod tests {
     #[test]
     fn every_window_is_in_the_menu() {
         let actions = all_actions();
-        for w in WindowId::ALL {
+        // Windows an edition does not mount are left out of its menus.
+        for w in WindowId::ALL.into_iter().filter(|w| w.in_edition()) {
             assert!(
                 actions.iter().any(|a| a.command == Command::ShowWindow(w)),
                 "{w:?} missing from the menu bar"

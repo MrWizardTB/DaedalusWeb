@@ -1,4 +1,4 @@
-//! egui views for daedalusIDEA. Every window is a stateless function over
+//! egui views for Daedalus. Every window is a stateless function over
 //! [`AppState`] that pushes [`daedalus_core::Command`]s onto the bus.
 
 pub mod actions;

@@ -1,11 +1,9 @@
 # Daedalus Web
 
-> Standalone Daedalus Web repo (edition `web`), split from daedalusIDEA.
+> Standalone Daedalus Web repo (edition `web`).
 > `cargo build` builds this edition by default; edition-specific code lives here.
 
-# daedalusIDEA
-
-![daedalusIDEA](docs/images/card.png)
+![Daedalus Web](docs/images/card.png)
 
 A free, native IDE written in Rust, inspired by IntelliJ IDEA. Packages for
 Linux, macOS and Windows: see [docs/Packaging.md](docs/Packaging.md).
@@ -46,7 +44,6 @@ effect handler.
 
 ```sh
 cargo run -p daedalus-app            # debug, starts on the Welcome screen
-DAEDALUS_SAMPLE=1 cargo run -p daedalus-app   # the placeholder sample project
 cargo run -p daedalus-app -- <dir>   # open a project (a file opens its project root + the file)
 cargo build --release                # ./target/release/daedalus
 cargo clippy --all-targets -- -D warnings
@@ -82,16 +79,16 @@ Dev switches (for layout checks):
 
 ## Settings
 
-Saved as TOML in `$XDG_CONFIG_HOME/daedalusIDEA/config.toml` (Linux,
-default `~/.config`), `~/Library/Application Support/daedalusIDEA` (macOS) or
-`%APPDATA%\daedalusIDEA` (Windows). An unreadable file is moved to
+Saved as TOML in `$XDG_CONFIG_HOME/daedalus-<edition>/config.toml` (Linux,
+default `~/.config`), `~/Library/Application Support/daedalus-<edition>` (macOS) or
+`%APPDATA%\daedalus-<edition>` (Windows); an old `daedalusIDEA-<edition>` folder is moved there on first start. An unreadable file is moved to
 `config.toml.bak` and defaults are used.
 
 ## Templates
 
 **File › New Project** offers about 40 templates. The language filter and the
 search box narrow the list, which scrolls.
-- **Built in:** Maze Solver, Kotlin, Java, Python, TypeScript, Go, Rust and C++.
+- **Built in:** Kotlin, Java, Python, TypeScript, Go, Rust and C++, plus framework generators (Spring Boot, Ktor, FastAPI, Axum, Gin, Flutter…) shown only in their edition.
 - **Web:** Static Website, Node.js App, React, Vue and Svelte (Vite).
 - **C and Shell:** C Make and Shell Script.
 - **Other languages:** C#, F#, Ruby, PHP, Zig, Haskell (Cabal), Elixir (Mix),
@@ -157,14 +154,8 @@ Crystal and Zig. Their files get completion, hover, go to definition,
 diagnostics and Ctrl+/ comments from the server, but **no syntax
 colouring**: no tree-sitter grammar is bundled for them yet (each would be
 a new crate). The table is `crates/daedalus-core/src/more_languages.rs`.
-Install works on its own where the server ships through npm, pip,
-`go install`, `cargo install`, `dotnet tool` or a fixed GitHub release
-download (Linux x86-64): BibTeX, C#, Clojure, CWL, Cucumber, Dockerfile,
-Elm, Erg, F#, Fortran, GraphQL, Jsonnet, LaTeX, Luau, Odin, Perl,
-PlantUML, PureScript, reStructuredText, Rego, Robot Framework, SPARQL,
-Standard ML, SystemVerilog, TTCN-3, Turtle, V, Veryl, Vim script, YAML,
-Crystal and Zig. The others need their own toolchain (GHCup, opam, Ruby
-gems, Composer, the Swift or Dart SDK…), and the bar says what to run.
+The IDE never installs or downloads these servers; Plugins shows the
+command to install one yourself.
 Extra servers for built-in languages: ccls (C/C++) and
 jedi-language-server (Python) are used when the first choice is missing.
 `.v` opens as V (not Coq or Verilog), since a file has one server.
@@ -173,43 +164,36 @@ langserver.org entries left out, and why, are listed in
 frameworks, archived projects, servers that add to another language's
 files).
 
-Servers are looked for in the project's `node_modules/.bin` first, then
-on PATH, in toolchain folders (`~/.cargo/bin`, `~/go/bin`, nvm, n, bun)
-and in the IDE's own server folder.
+**Daedalus Basic, built in.** Every language of the edition is served by
+the bundled `daedalus-ls` (next to the IDE as `daedalus-<edition>-ls`):
+outline, folding, completion, go to definition, hover, find references,
+rename across the project, syntax errors from the tree-sitter parser and
+TODO/FIXME hints. It needs nothing installed and downloads nothing.
 
-**Missing server → one click.** When a file's server is missing, a bar
-above the editor offers **Install**. The IDE installs it in the
-background with the toolchain that ships it, then starts it; there is
-nothing to type. npm packages go into
-`~/.local/share/daedalusIDEA/servers/npm/<language>/` and pip packages
-(basedpyright, and clangd from LLVM's PyPI builds, so no sudo) into a
-private venv there. jdtls, kotlin-language-server and marksman are
-downloaded from their releases with curl or wget and unpacked there;
-current jdtls needs Java 25, so its Install also downloads an Eclipse
-Temurin 25 runtime used only by jdtls. rust-analyzer uses `rustup
-component add`, gopls `go install`. Nothing is installed globally.
-Plugins › Install does the same.
-
-When the toolchain an install needs is missing (Go for gopls, Java for
-Kotlin, npm for the web servers), the bar and the Plugins window say so
-instead of offering Install.
+**Your own servers.** A server you installed yourself (rust-analyzer,
+jdtls, basedpyright, gopls…) is found on PATH or in the usual toolchain
+folders (`~/.cargo/bin`, `~/go/bin`, nvm, n, bun) and used when you pick it
+in Settings › Language Servers. Servers inside the project
+(`node_modules/.bin`) are never started.
 
 The IDE does not read your shell's `.bashrc`: started from a desktop
-launcher or file manager it sees only the desktop session's `PATH`.
-That is why it also looks in the toolchain folders and its own server
-folder, and why everything it starts (Run, Terminal, servers) gets those
-folders added to `PATH`.
+launcher it sees only the desktop session's `PATH`, which is why it also
+looks in the toolchain folders.
 
-Real-server checks (network, slow, so ignored by default):
+Real-server checks (servers on PATH, slow, so ignored by default):
 
 ```sh
-DAEDALUS_SERVERS_DIR=/tmp/srv DAEDALUS_INSTALL_LANGS="Java,Kotlin,Markdown,C++" \
-  cargo test -p daedalus-core -- --ignored real_install
-DAEDALUS_SERVERS_DIR=/tmp/srv cargo test -p daedalus-app -- --ignored downloaded
-# every server-only language whose Install works here: install, start, initialize
-DAEDALUS_SERVERS_DIR=/tmp/srv cargo test -p daedalus-app -- --ignored extra_servers
-DAEDALUS_SERVERS_DIR=/tmp/srv cargo test -p daedalus-app -- --ignored extra_languages_complete
+cargo test -p daedalus-app -- --ignored path_servers
+cargo test -p daedalus-app -- --ignored extra_languages_complete
 ```
+
+## Quality gates
+
+`scripts/check` runs every gate, one build at a time: `cargo fmt --check`,
+clippy with warnings as errors, all tests, `cargo deny check` (licences,
+bans, sources, advisories; policy in `deny.toml`) and `cargo audit`.
+`scripts/check --quick` skips the tests. Advisory exceptions are listed,
+with reasons, in both `deny.toml` and `.cargo/audit.toml`.
 
 ## Code insight
 
@@ -243,14 +227,11 @@ The **Stash** tab stashes local changes (optionally untracked files) and
 applies, pops or drops stashes; the **Remotes** tab adds remotes, changes
 their URLs, fetches and removes them.
 
-## Labyrinth settings
+## Re-run on save
 
-Settings › Labyrinth is passed to every run as environment variables —
-`DAEDALUS_MAZE_ENGINE` (`thread-solver`, `prim`, `kruskal`),
-`DAEDALUS_GRID_WIDTH`, `DAEDALUS_GRID_HEIGHT`, `DAEDALUS_SHOW_DEAD_ENDS`
-and `DAEDALUS_HIGHLIGHT_PATH` (`1`/`0`); a configuration's own variables
-win. *Re-run on save* runs the last configuration again after a save, once
-something has been run in the session.
+Settings › Build, Execution, Deployment › Compiler › *Re-run the last run
+configuration on save* runs the last configuration again after a save,
+once something has been run in the session.
 
 ## Bookmarks
 

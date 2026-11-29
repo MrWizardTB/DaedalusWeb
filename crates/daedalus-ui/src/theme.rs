@@ -32,12 +32,6 @@ pub fn accent_tint(alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), alpha)
 }
 
-/// Short edition name for the title-bar chip ("Rust", "Systems & Embedded");
-/// `None` in the all-languages build.
-pub fn edition_label() -> Option<&'static str> {
-    let e = daedalus_core::edition::current()?;
-    Some(e.product.strip_prefix("Daedalus ").unwrap_or(e.product))
-}
 pub const SUCCESS: Color32 = hex(0x6AAB73);
 pub const INFO: Color32 = hex(0x56A8F5);
 pub const ERROR: Color32 = hex(0xE06C75);

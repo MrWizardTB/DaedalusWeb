@@ -19,7 +19,6 @@ use ropey::RopeSlice;
 
 use crate::icons::{self, Icon};
 use crate::theme::{self, EDITOR_FONT_SIZE as FONT_SIZE, EDITOR_LINE_HEIGHT as LH};
-use crate::widgets;
 
 const PAD_TOP: f32 = 12.0;
 const PAD_LEFT: f32 = 16.0;
@@ -42,7 +41,6 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     };
     let tab = &state.editors[active];
     breadcrumbs(ui, state, tab, bus);
-    install_banner(ui, state, bus);
     let modal_open = state.dialog.is_some()
         || state.search_open
         || state.open_dialog.is_some()
@@ -103,19 +101,30 @@ fn breadcrumbs(ui: &mut Ui, state: &AppState, tab: &EditorTab, bus: &mut Command
     let widths: Vec<f32> = parts
         .iter()
         .map(|(s, _)| {
-            ui.fonts_mut(|f| f.layout_no_wrap(s.clone(), font.clone(), theme::TEXT).size().x)
+            ui.fonts_mut(|f| {
+                f.layout_no_wrap(s.clone(), font.clone(), theme::TEXT)
+                    .size()
+                    .x
+            })
         })
         .collect();
     let avail = bar.width() - 24.0;
     let mut start = 0;
-    let total = |from: usize| widths[from..].iter().sum::<f32>() + sep_w * (widths.len() - from) as f32;
+    let total =
+        |from: usize| widths[from..].iter().sum::<f32>() + sep_w * (widths.len() - from) as f32;
     while start + 1 < parts.len() && total(start) > avail {
         start += 1;
     }
     let mut x = bar.left() + 12.0;
     let cy = bar.center().y;
     if start > 0 {
-        let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, "…", font.clone(), theme::TEXT_SECONDARY);
+        let r = p.text(
+            pos2(x, cy),
+            Align2::LEFT_CENTER,
+            "…",
+            font.clone(),
+            theme::TEXT_SECONDARY,
+        );
         x = r.right() + 4.0;
     }
     let last = parts.len() - 1;
@@ -152,108 +161,6 @@ fn breadcrumbs(ui: &mut Ui, state: &AppState, tab: &EditorTab, bus: &mut Command
             );
             x += sep_w;
         }
-    }
-}
-
-/// Bar above the code when the file's language server is missing: one
-/// click installs it in the background (as IntelliJ's "plugin supporting
-/// this file type" bar does), then IntelliSense starts by itself.
-fn install_banner(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
-    use daedalus_core::state::ServerPhase;
-    let Some((lang, phase)) = state.install_banner() else {
-        return;
-    };
-    let recipe = daedalus_core::servers::recipe(lang);
-    let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-    let rect = outer.shrink2(vec2(10.0, 4.0));
-    let p = ui.painter_at(outer);
-    let edge = match phase {
-        ServerPhase::Missing(why) if why.starts_with("install failed") => theme::ERROR,
-        _ => theme::ACCENT,
-    };
-    p.rect(
-        rect,
-        6.0,
-        theme::BG_CARD,
-        Stroke::new(1.0, theme::BORDER_INPUT),
-        egui::StrokeKind::Inside,
-    );
-    p.rect_filled(
-        Rect::from_min_max(rect.min + vec2(1.0, 6.0), pos2(rect.left() + 4.0, rect.bottom() - 6.0)),
-        1.5,
-        edge,
-    );
-    if !matches!(phase, ServerPhase::Installing(_)) {
-        icons::paint(
-            &p,
-            icons::icon_rect(pos2(rect.left() + 20.0, rect.center().y), 15.0),
-            Icon::Intellisense,
-            edge,
-        );
-    }
-    let mut b = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(12.0, 0.0)).with_min_x(rect.left() + 34.0))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    b.spacing_mut().item_spacing.x = 10.0;
-    let name = lang.display_name();
-    match phase {
-        ServerPhase::Installing(what) => {
-            b.add(egui::Spinner::new().size(13.0).color(theme::ACCENT));
-            let text = format!("Installing {name} support ({what})…");
-            let w = b.available_width();
-            let text = widgets::elide(&b, &text, theme::ui_font(12.5), w);
-            widgets::text(&mut b, text, theme::ui_font(12.5), theme::TEXT);
-        }
-        ServerPhase::Missing(why) => {
-            let failed = why.starts_with("install failed");
-            let blocker = daedalus_core::servers::install_blocker(lang);
-            let text = if failed {
-                format!("{name} support: {why}")
-            } else if let Some(b) = &blocker {
-                format!("{name}: no language server. {b}.")
-            } else if recipe.is_automatic() {
-                format!("{name}: no language server, so no completion, hover or error checking.")
-            } else {
-                format!("{name}: no language server. {}", recipe.describe())
-            };
-            let color = if failed { theme::ERROR } else { theme::TEXT };
-            b.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if widgets::icon_button(ui, Icon::Close, theme::TEXT_SECONDARY, "Hide").clicked() {
-                    bus.push(Command::DismissInstall(lang));
-                }
-                if widgets::button_sized(ui, widgets::ButtonKind::Secondary, "Plugins…", None, 24.0)
-                    .clicked()
-                {
-                    bus.push(Command::ShowWindow(daedalus_core::WindowId::Plugins));
-                }
-                if recipe.is_automatic() && blocker.is_none() {
-                    let label = if failed { "Retry" } else { "Install" };
-                    if widgets::button_sized(ui, widgets::ButtonKind::Accent, label, None, 24.0)
-                        .on_hover_text(format!(
-                            "Download and set it up in the background:\n{}",
-                            recipe.describe()
-                        ))
-                        .clicked()
-                    {
-                        bus.push(Command::InstallServer(lang));
-                    }
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let w = ui.available_width();
-                    widgets::text(
-                        ui,
-                        widgets::elide(ui, &text, theme::ui_font(12.5), w),
-                        theme::ui_font(12.5),
-                        color,
-                    )
-                    .on_hover_text(why);
-                });
-            });
-        }
-        _ => {}
     }
 }
 
@@ -342,9 +249,21 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, Sense::hover());
     let rows: [(&str, &[&str], Command); 4] = [
-        ("Search Everywhere", &["Shift", "Shift"], Command::ShowWindow(daedalus_core::WindowId::SearchEverywhere)),
-        ("Project view", &["Alt", "1"], Command::ToggleWindow(daedalus_core::WindowId::Project)),
-        ("Recent projects", &[], Command::ShowWindow(daedalus_core::WindowId::Welcome)),
+        (
+            "Search Everywhere",
+            &["Shift", "Shift"],
+            Command::ShowWindow(daedalus_core::WindowId::SearchEverywhere),
+        ),
+        (
+            "Project view",
+            &["Alt", "1"],
+            Command::ToggleWindow(daedalus_core::WindowId::Project),
+        ),
+        (
+            "Recent projects",
+            &[],
+            Command::ShowWindow(daedalus_core::WindowId::Welcome),
+        ),
         ("New project", &[], Command::NewProject),
     ];
     let row_h = 30.0;
@@ -391,7 +310,11 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
         if resp.hovered() {
             p.rect_filled(r, 6.0, theme::HOVER);
         }
-        let color = if resp.hovered() { theme::TEXT_EMPHASIS } else { theme::TEXT };
+        let color = if resp.hovered() {
+            theme::TEXT_EMPHASIS
+        } else {
+            theme::TEXT
+        };
         p.text(
             pos2(r.left() + 10.0, r.center().y),
             Align2::LEFT_CENTER,
@@ -407,7 +330,13 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
                 pos2(x - g.size().x - 12.0, r.center().y - 10.0),
                 pos2(x, r.center().y + 10.0),
             );
-            p.rect(cap, 4.0, theme::BG_BAR, Stroke::new(1.0, theme::BORDER_INPUT), egui::StrokeKind::Inside);
+            p.rect(
+                cap,
+                4.0,
+                theme::BG_BAR,
+                Stroke::new(1.0, theme::BORDER_INPUT),
+                egui::StrokeKind::Inside,
+            );
             p.galley(cap.center() - g.size() / 2.0, g, theme::TEXT_SECONDARY);
             x = cap.left() - 4.0;
         }
@@ -437,8 +366,17 @@ struct ViewOptions {
 #[derive(Clone, Copy, Default)]
 struct Cache {
     version: u64,
+    lines: usize,
     max_visual_cols: usize,
     last_cursor: usize,
+}
+
+/// Stable identity of an editor tab: its path, or its position when untitled.
+pub(crate) fn tab_key(tab: &EditorTab, index: usize) -> Id {
+    match &tab.path {
+        Some(p) => Id::unique(("editor_tab", p)),
+        None => Id::unique(("editor_tab_untitled", index, &tab.title)),
+    }
 }
 
 fn code_area(
@@ -472,22 +410,37 @@ fn code_area(
         pos2(minimap_rect.left(), area.bottom()),
     );
 
-    let cache_id = Id::unique(("editor_cache", tab_index));
+    // Per-tab state is keyed by the tab's file, not its position: closing a
+    // tab shifts the positions, and two `mod.rs` tabs share a title.
+    let key = tab_key(tab, tab_index);
+    let cache_id = key.with("editor_cache");
     let mut cache: Cache = ui.data(|d| d.get_temp(cache_id)).unwrap_or_default();
     if cache.version != buf.version() || cache.max_visual_cols == 0 {
-        cache.max_visual_cols = (0..lines)
-            .map(|l| visual_col(buf.line_content(l), usize::MAX))
-            .max()
-            .unwrap_or(0)
-            .max(1);
+        // Typing within one line (same line count) can only change that
+        // line's width: widen from it instead of rescanning the whole file
+        // on every key. A shorter line leaves a little spare scroll width
+        // until the next rescan; any change in line count rescans.
+        let cursor_line = buf.cursor_line_col().line;
+        cache.max_visual_cols = if cache.max_visual_cols > 0 && cache.lines == lines {
+            cache
+                .max_visual_cols
+                .max(visual_col(buf.line_content(cursor_line), usize::MAX))
+        } else {
+            (0..lines)
+                .map(|l| visual_col(buf.line_content(l), usize::MAX))
+                .max()
+                .unwrap_or(0)
+                .max(1)
+        };
         cache.version = buf.version();
+        cache.lines = lines;
     }
     let cursor = buf.cursor_line_col();
     let cursor_moved = cache.last_cursor != buf.cursor();
     cache.last_cursor = buf.cursor();
     ui.data_mut(|d| d.insert_temp(cache_id, cache));
 
-    let scroll_id = Id::unique(("editor_scroll", tab_index));
+    let scroll_id = key.with("editor_scroll");
     let jump_id = scroll_id.with("jump");
     let mut sa = ScrollArea::both()
         .id_salt(scroll_id)

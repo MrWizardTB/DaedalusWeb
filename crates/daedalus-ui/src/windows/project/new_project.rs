@@ -1,5 +1,11 @@
-//! New Project wizard: template picker, project details, review & create
-//! (NewProject-1/2/3 artboards). The draft lives in `AppState::wizard`.
+//! New Project wizard in the IntelliJ IDEA style, kept in three steps:
+//! 1. sidebar (New Project, Empty Project, Generators by language) with an
+//!    overview and the file tree preview,
+//! 2. an IDEA-like form (Language and Build system buttons, JDK, Advanced
+//!    Settings, recent locations, which window to open in),
+//! 3. review with the preview and progress.
+//!
+//! The draft lives in `AppState::wizard`.
 
 use daedalus_core::new_project::{
     self, Field, JDK_VERSIONS, KOTLIN_VERSIONS, ProgressState, Template, WizardState, WizardStep,
@@ -7,11 +13,14 @@ use daedalus_core::new_project::{
 use daedalus_core::{AppState, BrowsePurpose, Command, CommandBus, WindowId, WizardAction};
 use egui::{Align, Align2, Layout, Margin, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::windows::modal;
+use crate::icons::{self, Icon};
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
-const STEPPER_W: f32 = 220.0;
+const STEPPER_W: f32 = 200.0;
+const SIDEBAR_W: f32 = 250.0;
+const LABEL_W: f32 = 120.0;
 
 pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
     let Some(w) = &state.wizard else {
@@ -19,19 +28,21 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
     };
     let title = match w.step {
         WizardStep::Template => "New Project".to_owned(),
-        WizardStep::Details => format!("New Project · {}", w.spec.template.title()),
+        WizardStep::Details => format!("New Project · {}", entry_title(w)),
         WizardStep::Review => "New Project · Review".to_owned(),
     };
+    let has_project = state.project.root.is_some();
     let mut cmds: Vec<Command> = Vec::new();
     let r = modal::show_bare(
         ctx,
         "new_project",
         &title,
-        vec2(1000.0, 720.0),
+        vec2(1040.0, 720.0),
         48.0,
         |ui| {
             let full = ui.max_rect();
             let nav = Rect::from_min_size(full.min, vec2(STEPPER_W, full.height()));
+            ui.painter().rect_filled(nav, 0.0, theme::BG_BAR);
             ui.painter().vline(
                 nav.right() + 0.5,
                 nav.y_range(),
@@ -39,17 +50,12 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             );
             let mut nav_ui = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(nav.shrink2(vec2(18.0, 20.0)))
+                    .max_rect(nav.shrink2(vec2(16.0, 20.0)))
                     .layout(Layout::top_down(Align::Min)),
             );
             stepper(&mut nav_ui, w);
             let content = Rect::from_min_max(pos2(nav.right() + 1.0, full.top()), full.max);
-            let (px, py) = if w.step == WizardStep::Template {
-                (22.0, 20.0)
-            } else {
-                (26.0, 22.0)
-            };
-            let inner = content.shrink2(vec2(px, py));
+            let inner = content.shrink2(vec2(22.0, 18.0));
             let footer = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 46.0), inner.max);
             let body = Rect::from_min_max(inner.min, pos2(inner.right(), footer.top() - 4.0));
             let mut body_ui = ui.new_child(
@@ -60,8 +66,8 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             body_ui.set_clip_rect(body);
             match w.step {
                 WizardStep::Template => templates(&mut body_ui, w, &mut cmds),
-                WizardStep::Details => details(&mut body_ui, w, &mut cmds),
-                WizardStep::Review => review(&mut body_ui, w),
+                WizardStep::Details => details(&mut body_ui, w, has_project, &mut cmds),
+                WizardStep::Review => review(&mut body_ui, w, has_project),
             }
             ui.painter().hline(
                 footer.x_range(),
@@ -90,6 +96,18 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
 
 fn act(cmds: &mut Vec<Command>, a: WizardAction) {
     cmds.push(Command::Wizard(a));
+}
+
+/// What the sidebar shows as selected ("New Project", "Empty Project" or
+/// the generator's title).
+fn entry_title(w: &WizardState) -> String {
+    if w.generic {
+        w.spec.template.language().to_owned()
+    } else if w.spec.template == Template::Empty {
+        "Empty Project".to_owned()
+    } else {
+        w.spec.template.title().to_owned()
+    }
 }
 
 fn footer_buttons(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
@@ -137,8 +155,8 @@ fn footer_buttons(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
 fn stepper(ui: &mut Ui, w: &WizardState) {
     let current = w.step.index();
     for (i, step) in WizardStep::ALL.into_iter().enumerate() {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-        let c = pos2(rect.left() + 11.0, rect.center().y);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+        let c = pos2(rect.left() + 10.0, rect.center().y);
         let p = ui.painter();
         let (fill, text) = match i.cmp(&current) {
             std::cmp::Ordering::Less => (Some(theme::SUCCESS), theme::TEXT_SECONDARY),
@@ -147,17 +165,17 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
         };
         match fill {
             Some(f) => {
-                p.circle_filled(c, 11.0, f);
+                p.circle_filled(c, 10.0, f);
             }
             None => {
-                p.circle_stroke(c, 10.5, Stroke::new(1.0, theme::BORDER_BUTTON));
+                p.circle_stroke(c, 9.5, Stroke::new(1.0, theme::BORDER_BUTTON));
             }
         }
         if i < current {
             let pts = vec![
-                c + vec2(-4.5, 0.0),
-                c + vec2(-1.5, 3.5),
-                c + vec2(4.5, -3.5),
+                c + vec2(-4.0, 0.0),
+                c + vec2(-1.2, 3.2),
+                c + vec2(4.0, -3.2),
             ];
             p.add(egui::Shape::line(pts, Stroke::new(1.8, theme::BG_EDITOR)));
         } else {
@@ -165,7 +183,7 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
                 c,
                 Align2::CENTER_CENTER,
                 (i + 1).to_string(),
-                theme::semibold(12.0),
+                theme::semibold(11.0),
                 if fill.is_some() {
                     theme::BG_EDITOR
                 } else {
@@ -174,20 +192,26 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
             );
         }
         p.text(
-            pos2(rect.left() + 32.0, rect.center().y),
+            pos2(rect.left() + 28.0, rect.center().y),
             Align2::LEFT_CENTER,
             step.title(),
             theme::ui_font(13.0),
             text,
         );
     }
-    if w.step == WizardStep::Template {
-        ui.add_space(28.0);
-        info_card(
-            ui,
-            "Templates set up the build file, run configuration and a starter file. You can change everything later.",
-        );
-    }
+    ui.add_space(24.0);
+    info_card(
+        ui,
+        match w.step {
+            WizardStep::Template => {
+                "New Project picks a language's standard layout; Generators add a framework. Double-click to continue."
+            }
+            WizardStep::Details => {
+                "Your location, language, build system and JDK are remembered for the next project."
+            }
+            WizardStep::Review => "The tree shows every file that will be written.",
+        },
+    );
 }
 
 fn info_card(ui: &mut Ui, text: &str) {
@@ -208,155 +232,378 @@ fn info_card(ui: &mut Ui, text: &str) {
         });
 }
 
-fn languages(w: &WizardState) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = Vec::new();
-    for t in Template::all() {
-        let l = t.language();
-        if !l.is_empty() && !v.contains(&l) && w.offers(l) {
-            v.push(l);
-        }
+// ---- step 1: sidebar + overview ------------------------------------------------
+
+/// Icon of a language: the icon of its usual file.
+fn lang_icon(lang: &str) -> icons::FileIcon {
+    match new_project::language_named(lang) {
+        Some(l) => icons::for_file(&format!("x.{}", l.primary_extension())),
+        None => icons::FileIcon::Ui(Icon::Folder),
     }
-    // Then every other language the IDE knows: Any Language covers them.
-    let mut rest: Vec<&'static str> = daedalus_core::language::Language::every()
-        .filter(|l| *l != daedalus_core::language::Language::PlainText)
-        .map(|l| l.display_name())
-        .filter(|l| !v.contains(l) && w.offers(l))
-        .collect();
-    rest.sort_unstable_by_key(|l| l.to_lowercase());
-    v.extend(rest);
-    v
+}
+
+/// Sidebar row: icon, label, selection fill.
+fn side_row(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    icon: icons::FileIcon,
+    label: &str,
+    selected: bool,
+    indent: f32,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    let bg = if selected {
+        Some(theme::SELECTION)
+    } else if resp.hovered() {
+        Some(theme::HOVER)
+    } else {
+        None
+    };
+    if let Some(bg) = bg {
+        ui.painter().rect_filled(rect, 4.0, bg);
+    }
+    let x = rect.left() + 8.0 + indent;
+    icons::paint_file(
+        ui.painter(),
+        icons::icon_rect(pos2(x + 7.0, rect.center().y), 14.0),
+        icon,
+        theme::TEXT_SECONDARY,
+    );
+    ui.painter().text(
+        pos2(x + 20.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::ui_font(13.0),
+        if selected {
+            theme::TEXT_EMPHASIS
+        } else {
+            theme::TEXT
+        },
+    );
+    resp
+}
+
+fn group_header(ui: &mut Ui, text: &str) {
+    ui.add_space(8.0);
+    widgets::text(ui, text, theme::semibold(11.0), theme::TEXT_DIM);
+    ui.add_space(2.0);
 }
 
 fn templates(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
-    ui.horizontal(|ui| {
-        let lang_w = 150.0;
-        let search_w = ui.available_width() - lang_w - 90.0;
-        if let Some(f) = widgets::text_input(
-            ui,
-            "np_search",
-            &w.filter,
-            search_w,
-            "Search templates or languages",
-            false,
-        ) {
-            act(cmds, WizardAction::SetFilter(f));
-        }
-        widgets::text(ui, "Language:", theme::ui_font(13.0), theme::TEXT_SECONDARY);
-        let langs = languages(w);
-        let mut opts: Vec<(&str, bool)> = vec![("All", w.language.is_none())];
-        opts.extend(langs.iter().map(|l| (*l, w.language == Some(*l))));
-        if let Some(i) = widgets::dropdown(
-            ui,
-            "np_lang",
-            w.language.unwrap_or("All"),
-            lang_w - 24.0,
-            &opts,
-        ) {
-            act(
-                cmds,
-                WizardAction::SetLanguage(if i == 0 { None } else { Some(langs[i - 1]) }),
-            );
-        }
-    });
-    ui.add_space(16.0);
-    let visible = w.visible_templates();
-    if visible.is_empty() {
-        widgets::text(
-            ui,
-            "No templates match.",
-            theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
-        );
-        return;
+    let full = ui.max_rect();
+    let side = Rect::from_min_size(full.min, vec2(SIDEBAR_W, full.height()));
+    let right = Rect::from_min_max(pos2(side.right() + 20.0, full.top()), full.max);
+    ui.painter().vline(
+        side.right() + 10.5,
+        side.y_range(),
+        Stroke::new(1.0, theme::BORDER),
+    );
+
+    let mut s = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(side)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    if let Some(f) = widgets::text_input(
+        &mut s,
+        "np_search",
+        &w.filter,
+        SIDEBAR_W,
+        "Search templates or languages",
+        false,
+    ) {
+        act(cmds, WizardAction::SetFilter(f));
     }
-    // About 40 templates: the grid scrolls inside the dialog.
+    s.add_space(8.0);
+    s.spacing_mut().item_spacing.y = 1.0;
     egui::ScrollArea::vertical()
         .id_salt("np_templates")
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let gap = 12.0;
-            let cols = 3;
-            let cw = (ui.available_width() - gap * (cols - 1) as f32) / cols as f32;
-            let ch = 66.0;
-            let top = ui.cursor().top();
-            let left = ui.max_rect().left();
-            for (i, t) in visible.iter().enumerate() {
-                let (row, col) = (i / cols, i % cols);
-                let rect = Rect::from_min_size(
-                    pos2(
-                        left + col as f32 * (cw + gap),
-                        top + row as f32 * (ch + gap),
-                    ),
-                    vec2(cw, ch),
+        .show(&mut s, |ui| {
+            let empty = w.spec.template == Template::Empty && !w.generic;
+            if w.filter.trim().is_empty() {
+                let r = side_row(
+                    ui,
+                    "np_new",
+                    icons::FileIcon::Ui(Icon::FolderOpen),
+                    "New Project",
+                    w.generic,
+                    0.0,
                 );
-                let resp = ui.interact(rect, ui.scope_id().with(("tpl", *t)), Sense::click());
-                let selected = *t == w.spec.template;
-                let p = ui.painter();
-                p.rect_filled(
-                    rect,
-                    8.0,
-                    if resp.hovered() {
-                        theme::HOVER
-                    } else {
-                        theme::BG_CARD
-                    },
-                );
-                let border = if selected {
-                    theme::ACCENT
-                } else {
-                    theme::BORDER_INPUT
-                };
-                if *t == Template::Empty && !selected {
-                    dashed_rect(p, rect.shrink(0.5), border);
-                } else {
-                    p.rect_stroke(rect, 8.0, Stroke::new(1.0, border), StrokeKind::Inside);
+                if r.clicked() {
+                    act(cmds, WizardAction::SelectNewProject);
                 }
-                p.text(
-                    pos2(rect.left() + 14.0, rect.top() + 23.0),
-                    Align2::LEFT_CENTER,
-                    t.title(),
-                    theme::semibold(13.0),
-                    theme::TEXT_EMPHASIS,
-                );
-                p.text(
-                    pos2(rect.left() + 14.0, rect.top() + 44.0),
-                    Align2::LEFT_CENTER,
-                    t.subtitle(),
-                    theme::ui_font(12.0),
-                    theme::TEXT_SECONDARY,
-                );
-                if resp.clicked() {
-                    act(cmds, WizardAction::SelectTemplate(*t));
+                if r.double_clicked() {
+                    act(cmds, WizardAction::Next);
                 }
-                if resp.double_clicked() {
+                let r = side_row(
+                    ui,
+                    "np_empty",
+                    icons::FileIcon::Ui(Icon::Folder),
+                    "Empty Project",
+                    empty,
+                    0.0,
+                );
+                if r.clicked() {
+                    act(cmds, WizardAction::SelectTemplate(Template::Empty));
+                }
+                if r.double_clicked() {
                     act(cmds, WizardAction::Next);
                 }
             }
-            let rows = visible.len().div_ceil(cols);
-            ui.allocate_space(vec2(ui.available_width(), rows as f32 * (ch + gap)));
+            group_header(ui, "GENERATORS");
+            let groups = new_project::generator_groups(w);
+            if groups.is_empty() {
+                widgets::text(
+                    ui,
+                    "No templates match.",
+                    theme::ui_font(13.0),
+                    theme::TEXT_SECONDARY,
+                );
+            }
+            for (lang, list) in groups {
+                widgets::text(ui, lang, theme::ui_font(11.0), theme::TEXT_SECONDARY);
+                for t in list {
+                    let selected = !w.generic && w.spec.template == t;
+                    let r = side_row(ui, ("tpl", t), lang_icon(lang), t.title(), selected, 6.0);
+                    if r.clicked() {
+                        act(cmds, WizardAction::SelectTemplate(t));
+                    }
+                    if r.double_clicked() {
+                        act(cmds, WizardAction::Next);
+                    }
+                }
+            }
+        });
+
+    let mut r = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(right)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    overview(&mut r, w, cmds);
+}
+
+/// Language buttons (IDEA's segmented "Language:" row).
+fn chip_row(
+    ui: &mut Ui,
+    options: &[&'static str],
+    is_on: impl Fn(&str) -> bool,
+    mut pick: impl FnMut(&'static str),
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for o in options {
+            if seg_button(ui, o, is_on(o)).clicked() {
+                pick(o);
+            }
+        }
+    });
+}
+
+/// Outlined toggle button; accent border and tint when on.
+fn seg_button(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
+    let font = if on {
+        theme::semibold(12.5)
+    } else {
+        theme::ui_font(12.5)
+    };
+    let fg = if on {
+        theme::TEXT_EMPHASIS
+    } else {
+        theme::TEXT
+    };
+    let galley = ui.painter().layout_no_wrap(text.into(), font, fg);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(22.0, 12.0), Sense::click());
+    let p = ui.painter();
+    let bg = if on {
+        theme::SELECTION
+    } else if resp.hovered() {
+        theme::HOVER
+    } else {
+        theme::BG_BUTTON
+    };
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(
+            1.0,
+            if on {
+                theme::ACCENT
+            } else {
+                theme::BORDER_BUTTON
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    p.galley(rect.center() - galley.size() / 2.0, galley, fg);
+    resp
+}
+
+/// Every language of this edition, for an Empty Project.
+fn edition_languages() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = daedalus_core::language::Language::every()
+        .filter(|l| *l != daedalus_core::language::Language::PlainText)
+        .map(|l| l.display_name())
+        .filter(|l| daedalus_core::edition::offers_language(l))
+        .collect();
+    v.sort_unstable_by_key(|l| l.to_lowercase());
+    v.dedup();
+    v
+}
+
+fn overview(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
+    let t = w.spec.template;
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let (title, sub) = if w.generic {
+        (
+            "New Project".to_owned(),
+            "A project in the standard layout of a language. Pick the build system and JDK next."
+                .to_owned(),
+        )
+    } else if t == Template::Empty {
+        (
+            "Empty Project".to_owned(),
+            "src/, tests/, docs/ and a run configuration for any language.".to_owned(),
+        )
+    } else {
+        (t.title().to_owned(), t.subtitle().to_owned())
+    };
+    widgets::text(ui, title, theme::semibold(18.0), theme::TEXT_EMPHASIS);
+    widgets::text(ui, sub, theme::ui_font(13.0), theme::TEXT_SECONDARY);
+    ui.add_space(10.0);
+    if w.generic {
+        widgets::field_label(ui, "Language");
+        let langs = new_project::new_project_languages();
+        chip_row(
+            ui,
+            &langs,
+            |l| l == t.language(),
+            |l| act(cmds, WizardAction::PickLanguage(l)),
+        );
+        ui.add_space(6.0);
+    } else if t == Template::Empty {
+        widgets::field_label(ui, "Language");
+        let langs = edition_languages();
+        let current = w.spec.language.map(|l| l.display_name());
+        chip_row(
+            ui,
+            &langs,
+            |l| current == Some(l),
+            |l| act(cmds, WizardAction::SetEmptyLanguage(Some(l))),
+        );
+        ui.add_space(6.0);
+    }
+    let facts = [
+        ("Template", t.title().to_owned()),
+        ("Build", t.build_options().join(" · ")),
+        (
+            "Tests",
+            if t.has_tests() {
+                "sample tests available".to_owned()
+            } else {
+                "none".to_owned()
+            },
+        ),
+    ];
+    egui::Grid::new("np_facts")
+        .spacing(vec2(14.0, 4.0))
+        .show(ui, |ui| {
+            for (k, v) in facts {
+                widgets::text(ui, k, theme::ui_font(12.0), theme::TEXT_DIM);
+                widgets::text(ui, v, theme::ui_font(12.0), theme::TEXT);
+                ui.end_row();
+            }
+        });
+    ui.add_space(10.0);
+    widgets::text(ui, "Files", theme::semibold(13.0), theme::TEXT_EMPHASIS);
+    file_tree(ui, &w.spec, "np_tree_1");
+}
+
+/// The preview: every file the project gets, as the Project tree shows it.
+fn file_tree(ui: &mut Ui, spec: &new_project::ProjectSpec, id: &str) {
+    let rows = new_project::preview_tree(spec);
+    egui::Frame::new()
+        .fill(theme::BG_EDITOR)
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .id_salt(id)
+                .auto_shrink([false, false])
+                .max_height(ui.available_height().max(120.0))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for r in &rows {
+                        let (rect, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+                        let x = rect.left() + 4.0 + r.depth as f32 * 16.0;
+                        let icon = if r.dir {
+                            icons::FileIcon::Ui(if r.depth == 0 {
+                                Icon::FolderOpen
+                            } else {
+                                Icon::Folder
+                            })
+                        } else {
+                            icons::for_file(&r.name)
+                        };
+                        icons::paint_file(
+                            ui.painter(),
+                            icons::icon_rect(pos2(x + 7.0, rect.center().y), 14.0),
+                            icon,
+                            theme::TEXT_SECONDARY,
+                        );
+                        ui.painter().text(
+                            pos2(x + 20.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            &r.name,
+                            if r.depth == 0 {
+                                theme::semibold(12.5)
+                            } else {
+                                theme::mono(12.0)
+                            },
+                            if r.dir {
+                                theme::TEXT_EMPHASIS
+                            } else {
+                                theme::TEXT
+                            },
+                        );
+                    }
+                });
         });
 }
 
-fn dashed_rect(p: &egui::Painter, r: Rect, color: egui::Color32) {
-    let stroke = Stroke::new(1.0, color);
-    let pts = [
-        r.left_top(),
-        r.right_top(),
-        r.right_bottom(),
-        r.left_bottom(),
-        r.left_top(),
-    ];
-    for seg in pts.windows(2) {
-        p.extend(egui::Shape::dashed_line(
-            &[seg[0], seg[1]],
-            stroke,
-            5.0,
-            4.0,
-        ));
+// ---- step 2: IDEA-style form ---------------------------------------------------
+
+/// One form row: right-aligned label, then the field.
+fn form_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(LABEL_W, 30.0), Sense::hover());
+        if !label.is_empty() {
+            ui.painter().text(
+                pos2(rect.right() - 4.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                format!("{label}:"),
+                theme::ui_font(13.0),
+                theme::TEXT_SECONDARY,
+            );
+        }
+        ui.vertical(add).inner
+    })
+    .inner
+}
+
+fn error_line(ui: &mut Ui, e: Option<&str>) {
+    if let Some(e) = e {
+        widgets::text(ui, e, theme::ui_font(12.0), theme::ERROR);
     }
 }
 
-fn details(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
+fn details(ui: &mut Ui, w: &WizardState, has_project: bool, cmds: &mut Vec<Command>) {
     let spec = &w.spec;
     let t = spec.template;
     let err = spec.validate().err();
@@ -365,107 +612,230 @@ fn details(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
             .filter(|(ef, _)| *ef == f)
             .map(|(_, m)| m.as_str())
     };
-    let full = ui.available_width();
-    let gap = 16.0;
-    ui.spacing_mut().item_spacing = vec2(gap, 18.0);
+    let field_w = (ui.available_width() - LABEL_W - 16.0).min(560.0);
+    ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
 
-    let half = (full - gap) / 2.0;
-    ui.horizontal_top(|ui| {
-        if let Some(n) = widgets::labelled_input(
-            ui,
-            "Project name",
-            &spec.name,
-            half,
-            err_for(Field::Name),
-            false,
-        ) {
-            act(cmds, WizardAction::SetName(n));
-        }
-        if let Some(label) = t.group_label()
-            && let Some(g) =
-                widgets::labelled_input(ui, label, &spec.group, half, err_for(Field::Group), false)
-        {
-            act(cmds, WizardAction::SetGroup(g));
-        }
-    });
+    egui::ScrollArea::vertical()
+        .id_salt("np_details")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            form_row(ui, "Name", |ui| {
+                let (changed, _) = widgets::text_input_sized(
+                    ui,
+                    "np_name",
+                    &spec.name,
+                    vec2(field_w, 30.0),
+                    "",
+                    false,
+                    err_for(Field::Name).is_some(),
+                );
+                if let Some(n) = changed {
+                    act(cmds, WizardAction::SetName(n));
+                }
+                error_line(ui, err_for(Field::Name));
+            });
 
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-        widgets::field_label(ui, "Location");
-        ui.horizontal(|ui| {
-            let loc = daedalus_core::project::tilde(&spec.location);
-            let (changed, _) = widgets::text_input_sized(
-                ui,
-                "np_location",
-                &loc,
-                vec2(full - 100.0, 32.0),
-                "",
-                false,
-                err_for(Field::Location).is_some(),
-            );
-            if let Some(l) = changed {
-                act(cmds, WizardAction::SetLocation(l));
+            form_row(ui, "Location", |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.horizontal(|ui| {
+                    let recent = !w.recent_parents.is_empty();
+                    let extra = if recent { 196.0 } else { 100.0 };
+                    let loc = daedalus_core::project::tilde(&spec.location);
+                    let (changed, _) = widgets::text_input_sized(
+                        ui,
+                        "np_location",
+                        &loc,
+                        vec2(field_w - extra, 30.0),
+                        "",
+                        false,
+                        err_for(Field::Location).is_some(),
+                    );
+                    if let Some(l) = changed {
+                        act(cmds, WizardAction::SetLocation(l));
+                    }
+                    if recent {
+                        let labels: Vec<String> = w
+                            .recent_parents
+                            .iter()
+                            .map(|p| daedalus_core::project::tilde(p))
+                            .collect();
+                        let opts: Vec<(&str, bool)> = labels
+                            .iter()
+                            .zip(&w.recent_parents)
+                            .map(|(l, p)| (l.as_str(), *p == w.parent))
+                            .collect();
+                        if let Some(i) = widgets::dropdown(ui, "np_recent", "Recent", 64.0, &opts) {
+                            act(cmds, WizardAction::SetParent(w.recent_parents[i].clone()));
+                        }
+                    }
+                    if widgets::button_sized(ui, ButtonKind::Secondary, "Browse…", Some(86.0), 30.0)
+                        .clicked()
+                    {
+                        cmds.push(Command::BrowseFolder(BrowsePurpose::ProjectLocation));
+                    }
+                });
+                match err_for(Field::Location) {
+                    Some(e) => error_line(ui, Some(e)),
+                    None => {
+                        widgets::text(
+                            ui,
+                            format!(
+                                "Project will be created in: {}",
+                                daedalus_core::project::tilde(&spec.location)
+                            ),
+                            theme::ui_font(12.0),
+                            theme::TEXT_DIM,
+                        );
+                    }
+                }
+            });
+
+            form_row(ui, "", |ui| {
+                if widgets::checkbox(ui, spec.git_init, "Create Git repository").clicked() {
+                    act(cmds, WizardAction::ToggleGit);
+                }
+            });
+
+            if w.generic {
+                form_row(ui, "Language", |ui| {
+                    ui.set_max_width(field_w);
+                    chip_row(
+                        ui,
+                        &new_project::new_project_languages(),
+                        |l| l == t.language(),
+                        |l| act(cmds, WizardAction::PickLanguage(l)),
+                    );
+                });
+            } else if t == Template::Empty {
+                form_row(ui, "Language", |ui| {
+                    ui.set_max_width(field_w);
+                    let current = spec.language.map(|l| l.display_name());
+                    chip_row(
+                        ui,
+                        &edition_languages(),
+                        |l| current == Some(l),
+                        |l| act(cmds, WizardAction::SetEmptyLanguage(Some(l))),
+                    );
+                });
             }
-            if widgets::button_sized(ui, ButtonKind::Secondary, "Browse…", Some(92.0), 32.0)
-                .clicked()
-            {
-                cmds.push(Command::BrowseFolder(BrowsePurpose::ProjectLocation));
+
+            form_row(ui, "Build system", |ui| {
+                ui.set_max_width(field_w);
+                let opts = t.build_options();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for (i, o) in opts.iter().enumerate() {
+                        if seg_button(ui, o, spec.build_label() == *o).clicked() {
+                            act(cmds, WizardAction::SetBuild(i));
+                        }
+                    }
+                });
+            });
+
+            if t.is_jvm() {
+                form_row(ui, "JDK", |ui| {
+                    dropdown(ui, "np_jdk", &spec.jdk, 160.0, &JDK_VERSIONS, |i| {
+                        act(cmds, WizardAction::SetJdk(JDK_VERSIONS[i].into()))
+                    });
+                });
+            }
+            if t.is_kotlin() {
+                form_row(ui, "Kotlin", |ui| {
+                    dropdown(
+                        ui,
+                        "np_kotlin",
+                        &spec.kotlin,
+                        160.0,
+                        &KOTLIN_VERSIONS,
+                        |i| act(cmds, WizardAction::SetKotlin(KOTLIN_VERSIONS[i].into())),
+                    );
+                });
+            }
+
+            form_row(ui, "", |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if t.has_tests()
+                    && widgets::checkbox(ui, spec.sample_tests, "Add sample code and tests")
+                        .clicked()
+                {
+                    act(cmds, WizardAction::ToggleSampleTests);
+                }
+            });
+
+            form_row(ui, "Open in", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if seg_button(ui, "This window", !w.new_window).clicked() {
+                        act(cmds, WizardAction::SetNewWindow(false));
+                    }
+                    if seg_button(ui, "New window", w.new_window).clicked() {
+                        act(cmds, WizardAction::SetNewWindow(true));
+                    }
+                });
+                if w.new_window && !has_project {
+                    widgets::text(
+                        ui,
+                        "No project is open, so it opens in this window.",
+                        theme::ui_font(12.0),
+                        theme::TEXT_DIM,
+                    );
+                }
+            });
+
+            // Advanced Settings, collapsed like IDEA's.
+            ui.add_space(4.0);
+            let arrow = if w.advanced { "▾" } else { "▸" };
+            let r = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("{arrow}  Advanced Settings"))
+                        .font(theme::semibold(13.0))
+                        .color(theme::TEXT_EMPHASIS),
+                )
+                .sense(Sense::click()),
+            );
+            if r.clicked() {
+                act(cmds, WizardAction::ToggleAdvanced);
+            }
+            if w.advanced {
+                let names = daedalus_core::starters::Names::new(spec.name.trim());
+                if let Some(label) = t.group_label() {
+                    let label = if t.is_jvm() { "GroupId" } else { label };
+                    form_row(ui, label, |ui| {
+                        let (changed, _) = widgets::text_input_sized(
+                            ui,
+                            "np_group",
+                            &spec.group,
+                            vec2(field_w, 30.0),
+                            "",
+                            true,
+                            err_for(Field::Group).is_some(),
+                        );
+                        if let Some(g) = changed {
+                            act(cmds, WizardAction::SetGroup(g));
+                        }
+                        error_line(ui, err_for(Field::Group));
+                    });
+                }
+                form_row(ui, "ArtifactId", |ui| {
+                    widgets::text(ui, &names.kebab, theme::mono(12.5), theme::TEXT);
+                });
+                form_row(ui, "Module name", |ui| {
+                    widgets::text(ui, &names.snake, theme::mono(12.5), theme::TEXT);
+                });
+            } else if let Some(e) = err_for(Field::Group) {
+                // A bad package stays visible with the section closed.
+                form_row(ui, "", |ui| error_line(ui, Some(e)));
+            }
+
+            if let Some(h) = hint(t) {
+                ui.add_space(8.0);
+                info_card(ui, h);
             }
         });
-        if let Some(e) = err_for(Field::Location) {
-            widgets::text(ui, e, theme::ui_font(12.0), theme::ERROR);
-        }
-    });
+}
 
-    let third = (full - 2.0 * gap) / 3.0;
-    ui.horizontal_top(|ui| {
-        labelled_dropdown(
-            ui,
-            "Build system",
-            "np_build",
-            spec.build_label(),
-            third,
-            t.build_options(),
-            |i| act(cmds, WizardAction::SetBuild(i)),
-        );
-        if t.is_jvm() {
-            labelled_dropdown(ui, "JDK", "np_jdk", &spec.jdk, third, &JDK_VERSIONS, |i| {
-                act(cmds, WizardAction::SetJdk(JDK_VERSIONS[i].into()))
-            });
-        }
-        if t.is_kotlin() {
-            labelled_dropdown(
-                ui,
-                "Kotlin version",
-                "np_kotlin",
-                &spec.kotlin,
-                third,
-                &KOTLIN_VERSIONS,
-                |i| act(cmds, WizardAction::SetKotlin(KOTLIN_VERSIONS[i].into())),
-            );
-        }
-    });
-
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 10.0;
-        widgets::field_label(ui, "Starter content");
-        if t == Template::MazeSolver
-            && widgets::checkbox(ui, spec.maze_starter, "Include a maze generator and solver")
-                .clicked()
-        {
-            act(cmds, WizardAction::ToggleMazeStarter);
-        }
-        if t.has_tests()
-            && widgets::checkbox(ui, spec.sample_tests, "Add sample unit tests").clicked()
-        {
-            act(cmds, WizardAction::ToggleSampleTests);
-        }
-        if widgets::checkbox(ui, spec.git_init, "Initialise a Git repository").clicked() {
-            act(cmds, WizardAction::ToggleGit);
-        }
-    });
-
-    let hint = match t {
+fn hint(t: Template) -> Option<&'static str> {
+    match t {
         _ if t.is_kotlin() => Some(
             "The JDK and Kotlin versions are pinned in gradle/libs.versions.toml, so teammates build with the same toolchain.",
         ),
@@ -482,47 +852,40 @@ fn details(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
             "Add a Shell command run configuration for your CMake build, e.g. `cmake -B build && cmake --build build`.",
         ),
         _ => None,
-    };
-    if let Some(h) = hint {
-        let rest = ui.available_rect_before_wrap();
-        let card_h = 44.0;
-        if rest.height() > card_h + 18.0 {
-            let mut c = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(Rect::from_min_max(
-                        pos2(rest.left(), rest.bottom() - card_h - 4.0),
-                        rest.max,
-                    ))
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            info_card(&mut c, h);
-        }
     }
 }
 
-fn labelled_dropdown(
+fn dropdown(
     ui: &mut Ui,
-    label: &str,
     id: &str,
     current: &str,
     width: f32,
     options: &[&str],
     mut on_pick: impl FnMut(usize),
 ) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        widgets::field_label(ui, label);
-        let opts: Vec<(&str, bool)> = options.iter().map(|o| (*o, *o == current)).collect();
-        ui.add_enabled_ui(options.len() > 1, |ui| {
-            if let Some(i) = widgets::dropdown(ui, id, current, width - 24.0, &opts) {
-                on_pick(i);
-            }
-        });
+    let opts: Vec<(&str, bool)> = options.iter().map(|o| (*o, *o == current)).collect();
+    ui.add_enabled_ui(options.len() > 1, |ui| {
+        if let Some(i) = widgets::dropdown(ui, id, current, width - 24.0, &opts) {
+            on_pick(i);
+        }
     });
 }
 
-fn review(ui: &mut Ui, w: &WizardState) {
+// ---- step 3: review ------------------------------------------------------------
+
+fn review(ui: &mut Ui, w: &WizardState, has_project: bool) {
     let spec = &w.spec;
+    let full = ui.max_rect();
+    let left_w = (full.width() * 0.56).floor();
+    let left = Rect::from_min_size(full.min, vec2(left_w, full.height()));
+    let right = Rect::from_min_max(pos2(left.right() + 18.0, full.top()), full.max);
+
+    let mut l = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(left)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    let ui = &mut l;
     ui.spacing_mut().item_spacing.y = 4.0;
     widgets::text(
         ui,
@@ -537,7 +900,15 @@ fn review(ui: &mut Ui, w: &WizardState) {
         theme::TEXT_SECONDARY,
     );
     ui.add_space(12.0);
-    let rows = new_project::review_rows(spec);
+    let mut rows = new_project::review_rows(spec);
+    rows.push((
+        "Open in",
+        if w.new_window && has_project {
+            "New window".to_owned()
+        } else {
+            "This window".to_owned()
+        },
+    ));
     widgets::card(ui, Margin::symmetric(16, 6), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let n = rows.len();
@@ -545,10 +916,31 @@ fn review(ui: &mut Ui, w: &WizardState) {
             widgets::kv_row(ui, k, v, *k == "Location", i + 1 == n, theme::BG_EDITOR);
         }
     });
-    if w.progress.is_empty() && !w.creating {
-        return;
+    if !w.progress.is_empty() || w.creating {
+        ui.add_space(16.0);
+        progress(ui, w);
     }
-    ui.add_space(16.0);
+
+    let mut r = l.new_child(
+        egui::UiBuilder::new()
+            .max_rect(right)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    r.spacing_mut().item_spacing.y = 6.0;
+    let n = new_project::preview_tree(spec)
+        .iter()
+        .filter(|r| !r.dir)
+        .count();
+    widgets::text(
+        &mut r,
+        format!("Files ({n})"),
+        theme::semibold(13.0),
+        theme::TEXT_EMPHASIS,
+    );
+    file_tree(&mut r, spec, "np_tree_3");
+}
+
+fn progress(ui: &mut Ui, w: &WizardState) {
     widgets::card(ui, Margin::same(14), |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
         let failed = w.progress.iter().any(|p| p.state == ProgressState::Failed);
@@ -568,7 +960,6 @@ fn review(ui: &mut Ui, w: &WizardState) {
         fill.set_width(bar.width() * w.fraction());
         ui.painter()
             .rect_filled(fill, 3.0, if failed { theme::ERROR } else { theme::ACCENT });
-        // Last few lines, like the artboard's log.
         ui.spacing_mut().item_spacing.y = 2.0;
         let skip = w.progress.len().saturating_sub(6);
         for p in &w.progress[skip..] {

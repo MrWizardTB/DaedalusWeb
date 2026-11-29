@@ -187,7 +187,7 @@ impl ProfileState {
     /// Plain-text report for Snapshot.
     pub fn report(&self) -> String {
         let mut out = format!(
-            "daedalusIDEA profile: {}\nRecorded {:.1} s, mode {:?}, {} stack samples\n\n",
+            "Daedalus profile: {}\nRecorded {:.1} s, mode {:?}, {} stack samples\n\n",
             self.target,
             self.elapsed(),
             self.mode,

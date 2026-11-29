@@ -1,0 +1,6 @@
+# cargo-audit: same exceptions as deny.toml, with the same reasons.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0183", # git2 Remote::list — not used
+    "RUSTSEC-2026-0184", # git2 Blame::blame_buffer — not used
+]

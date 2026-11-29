@@ -273,18 +273,6 @@ pub fn hairline(ui: &mut Ui) {
         .hline(r.x_range(), r.top(), Stroke::new(1.0, theme::BORDER));
 }
 
-/// Draw `text` at `pos` (used inside custom-painted rows).
-pub fn paint_text(
-    ui: &Ui,
-    pos: egui::Pos2,
-    anchor: Align2,
-    text: &str,
-    font: FontId,
-    color: Color32,
-) -> egui::Rect {
-    ui.painter().text(pos, anchor, text, font, color)
-}
-
 pub fn corner(r: u8) -> CornerRadius {
     CornerRadius::same(r)
 }
@@ -419,7 +407,12 @@ pub fn text_input_sized(
     } else if resp.has_focus() {
         // Focus ring in the edition's accent, with a soft outer glow.
         let p = ui.painter();
-        p.rect_stroke(resp.rect, 6.0, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+        p.rect_stroke(
+            resp.rect,
+            6.0,
+            Stroke::new(1.0, theme::ACCENT),
+            StrokeKind::Inside,
+        );
         p.rect_stroke(
             resp.rect.expand(1.5),
             7.5,

@@ -152,6 +152,14 @@ fn adapter_id(kind: AdapterKind) -> &'static str {
 }
 
 fn adapter(kind: AdapterKind, config: &Config) -> Result<(PathBuf, Vec<String>), String> {
+    // The catalog holds only this edition's plugins (no gdb in Java).
+    if crate::plugins::find(adapter_id(kind)).is_none() {
+        return Err(format!(
+            "The {} debugger is not part of {}",
+            kind.name(),
+            crate::edition::PRODUCT_NAME
+        ));
+    }
     if !config.plugins.is_enabled(adapter_id(kind)) {
         return Err(format!(
             "The {} debug adapter is disabled (Tools › Plugins)",
@@ -189,7 +197,8 @@ pub fn debug_plan(
     let program_args = split_args(&cfg.program_args)?;
     match cfg.kind {
         RunKind::Cargo => {
-            let bin = cargo_binary(root, cfg).ok_or("Cannot tell which binary to debug (add --bin to the configuration)")?;
+            let bin = cargo_binary(root, cfg)
+                .ok_or("Cannot tell which binary to debug (add --bin to the configuration)")?;
             let mut build = RunConfig::new("cargo build", RunKind::Cargo);
             build.command = "build".into();
             let prep = build.launch(root, config)?;
@@ -213,14 +222,34 @@ pub fn debug_plan(
             let prep = Launch {
                 name: "go build".into(),
                 program: "go".into(),
-                args: vec!["build".into(), "-gcflags=all=-N -l".into(), "-o".into(), out.display().to_string(), ".".into()],
+                args: vec![
+                    "build".into(),
+                    "-gcflags=all=-N -l".into(),
+                    "-o".into(),
+                    out.display().to_string(),
+                    ".".into(),
+                ],
                 cwd: root.to_path_buf(),
                 env: Vec::new(),
             };
             let (kind, adapter, adapter_args) = native_adapter(config)?;
-            Ok((Some(prep), DebugLaunch { kind, adapter, adapter_args, program: out, args: program_args, cwd, env, name: cfg.name.clone() }))
+            Ok((
+                Some(prep),
+                DebugLaunch {
+                    kind,
+                    adapter,
+                    adapter_args,
+                    program: out,
+                    args: program_args,
+                    cwd,
+                    env,
+                    name: cfg.name.clone(),
+                },
+            ))
         }
-        RunKind::Uv | RunKind::Shell if cfg.command.trim_end().ends_with(".py") || cfg.kind == RunKind::Uv => {
+        RunKind::Uv | RunKind::Shell
+            if cfg.command.trim_end().ends_with(".py") || cfg.kind == RunKind::Uv =>
+        {
             let words = split_args(&cfg.command)?;
             let script = words
                 .iter()
@@ -228,11 +257,26 @@ pub fn debug_plan(
                 .cloned()
                 .ok_or("Name the Python script to debug in the configuration (…/main.py)")?;
             let (adapter, adapter_args) = adapter(AdapterKind::Debugpy, config)?;
-            Ok((None, DebugLaunch { kind: AdapterKind::Debugpy, adapter, adapter_args, program: root.join(script), args: program_args, cwd, env, name: cfg.name.clone() }))
+            Ok((
+                None,
+                DebugLaunch {
+                    kind: AdapterKind::Debugpy,
+                    adapter,
+                    adapter_args,
+                    program: root.join(script),
+                    args: program_args,
+                    cwd,
+                    env,
+                    name: cfg.name.clone(),
+                },
+            ))
         }
         RunKind::Shell => {
             let words = split_args(&cfg.command)?;
-            let prog = words.first().cloned().ok_or("The configuration has no command")?;
+            let prog = words
+                .first()
+                .cloned()
+                .ok_or("The configuration has no command")?;
             let mut p = PathBuf::from(&prog);
             if p.is_relative() {
                 p = cwd.join(p);
@@ -240,11 +284,28 @@ pub fn debug_plan(
             let (kind, adapter, adapter_args) = native_adapter(config)?;
             let mut args: Vec<String> = words[1..].to_vec();
             args.extend(program_args);
-            Ok((None, DebugLaunch { kind, adapter, adapter_args, program: p, args, cwd, env, name: cfg.name.clone() }))
+            Ok((
+                None,
+                DebugLaunch {
+                    kind,
+                    adapter,
+                    adapter_args,
+                    program: p,
+                    args,
+                    cwd,
+                    env,
+                    name: cfg.name.clone(),
+                },
+            ))
         }
         // placeholder: JVM debugging needs a JDWP debug adapter (java-debug), not bundled yet
-        RunKind::Gradle | RunKind::Maven => Err("Debugging Java/Kotlin needs a JDWP debug adapter, which daedalusIDEA does not bundle yet".into()),
-        RunKind::Npm => Err("Debugging Node needs js-debug, which daedalusIDEA does not bundle yet".into()),
+        RunKind::Gradle | RunKind::Maven => Err(
+            "Debugging Java/Kotlin needs a JDWP debug adapter, which Daedalus does not bundle yet"
+                .into(),
+        ),
+        RunKind::Npm => {
+            Err("Debugging Node needs js-debug, which Daedalus does not bundle yet".into())
+        }
         RunKind::Uv => unreachable!("matched above"),
     }
 }
@@ -254,7 +315,9 @@ impl AppState {
         let root = self.project.root.clone();
         self.debug.breakpoints = root
             .as_deref()
-            .and_then(|r| std::fs::read_to_string(crate::edition::project_file(r, "breakpoints.toml").0).ok())
+            .and_then(|r| {
+                std::fs::read_to_string(crate::edition::project_file(r, "breakpoints.toml").0).ok()
+            })
             .and_then(|t| toml::from_str::<BreakpointFile>(&t).ok())
             .map(|f| f.breakpoints)
             .unwrap_or_default();
@@ -778,6 +841,8 @@ mod tests {
 
     #[test]
     fn plans_for_cargo_shell_and_jvm() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let d = std::env::temp_dir().join(format!("daedalus-dbgplan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

@@ -1,43 +1,34 @@
-//! Core of daedalusIDEA: project model, editor buffer, command bus and the
-//! application state every window renders from. No UI code lives here.
+//! State layer of Daedalus: the command bus, the application state every
+//! window renders from, and the reducers that change it. The UI talks to
+//! this crate only; it re-exports the language and service layers under
+//! their old paths (`daedalus_core::lsp`, `daedalus_core::buffer`, …), so
+//! the UI never depends on them directly. No UI code lives here.
+
+// Lower layers, under the same paths as inside this crate.
+pub use daedalus_lang::{
+    buffer, diff, edition, file_ops, file_templates, index, intellisense, language, ls_nav,
+    more_languages, outline, project, servers, starters, syntax,
+};
+pub use daedalus_services::{
+    config, dap, database, ls_server, lsp, new_project, run, server_registry, settings, structure,
+    terminal, vcs, welcome,
+};
 
 pub mod bookmarks;
-pub mod buffer;
 pub mod command;
-pub mod config;
-pub mod dap;
-pub mod database;
 pub mod db_ui;
 pub mod debug_state;
-pub mod diff;
-pub mod edition;
-pub mod file_ops;
 pub mod git_ui;
 pub mod gradle;
-pub mod index;
 pub mod insight_state;
-pub mod intellisense;
-pub mod language;
-pub mod lsp;
 pub mod maven;
-pub mod more_languages;
-pub mod new_project;
-pub mod outline;
-pub mod placeholder;
 pub mod plugins;
 pub mod profiler;
-pub mod project;
-pub mod run;
 pub mod search;
-pub mod servers;
-pub mod settings;
-pub mod starters;
 pub mod state;
-pub mod structure;
-pub mod syntax;
-pub mod terminal;
-pub mod vcs;
-pub mod welcome;
+
+#[cfg(test)]
+mod isolation_tests;
 
 pub use buffer::{LineCol, LineEnding, TextBuffer};
 pub use command::{

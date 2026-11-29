@@ -247,6 +247,11 @@ fn bookmarks_window_groups_numbered_and_unnumbered() {
     state.apply(Command::Bookmark(daedalus_core::BookmarkAction::Toggle));
     state.apply(Command::ShowWindow(WindowId::Bookmarks));
     let mut h = Harness::new(state);
+    if !daedalus_core::edition::allows(daedalus_core::Language::Rust) {
+        // Bookmarks work everywhere; the member names need the Rust outline.
+        assert!(h.has("2 bookmarks · 1 numbered") && !h.has("ThreadSolver.solve"));
+        return;
+    }
     for s in [
         "Bookmarks",
         "Numbered (Ctrl+Shift+0-9)",

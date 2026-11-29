@@ -64,7 +64,7 @@ impl AppState {
             }
             DbAction::SetSql(s) => self.db.sql = s,
             DbAction::QueryTable(t) => {
-                self.db.sql = format!("SELECT * FROM \"{}\" LIMIT 100;", t.replace('"', "\"\""));
+                self.db.sql = select_all(&t);
                 self.run_sql();
             }
             DbAction::Run => self.run_sql(),
@@ -95,7 +95,7 @@ impl AppState {
                 && let Ok(s) = &schema
                 && let Some(t) = s.tables.iter().find(|t| !t.view)
             {
-                self.db.sql = format!("SELECT * FROM \"{}\" LIMIT 100;", t.name);
+                self.db.sql = select_all(&t.name);
             }
             self.db.schema = Some(schema);
         }
@@ -112,5 +112,25 @@ impl AppState {
         if wrote {
             self.effects.push(Command::DbLoad(path));
         }
+    }
+}
+
+/// `SELECT * FROM "<table>"`, the name quoted so `a"b` or `x; DROP …` stay
+/// one identifier.
+fn select_all(table: &str) -> String {
+    format!(
+        "SELECT * FROM \"{}\" LIMIT 100;",
+        table.replace('"', "\"\"")
+    )
+}
+
+#[cfg(test)]
+mod quoting_tests {
+    #[test]
+    fn table_names_are_quoted() {
+        assert_eq!(
+            super::select_all("x\"; DROP TABLE t; --"),
+            "SELECT * FROM \"x\"\"; DROP TABLE t; --\" LIMIT 100;"
+        );
     }
 }

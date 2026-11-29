@@ -87,13 +87,19 @@ fn opening_a_file_reveals_it_and_highlights_it() {
     // The tree expanded down to the file and selected it.
     let sel = state.selected_node.expect("selected");
     assert_eq!(state.tree.node(sel).path.as_deref(), Some(file.as_path()));
-    // Rust highlighting is live: line 2 starts with `pub fn`.
-    let hl = tab
-        .syntax
-        .as_ref()
-        .unwrap()
-        .highlight_lines(&tab.buffer, 1..2);
-    assert_eq!(hl[0][0], Highlight::Keyword);
+    if daedalus_core::edition::allows(daedalus_core::Language::Rust) {
+        // Rust highlighting is live: line 2 starts with `pub fn`.
+        let hl = tab
+            .syntax
+            .as_ref()
+            .unwrap()
+            .highlight_lines(&tab.buffer, 1..2);
+        assert_eq!(hl[0][0], Highlight::Keyword);
+    } else {
+        // Another edition's file opens as plain text: no grammar, no server.
+        assert_eq!(tab.language, daedalus_core::Language::PlainText);
+        assert!(tab.syntax.is_none());
+    }
     // Opening it again just re-activates the tab.
     state.apply(Command::OpenFile(file));
     assert_eq!(state.editors.len(), 1);

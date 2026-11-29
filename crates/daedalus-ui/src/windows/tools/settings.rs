@@ -1,5 +1,5 @@
 //! Settings dialog: navigation tree, generic setting editors (plus the
-//! artboard's custom "Daedalus Labyrinth" page), Cancel / Apply / OK.
+//! pages with their own layout in `settings_extra`), Cancel / Apply / OK.
 //!
 //! Edits go to `AppState::settings.draft` via `SetSetting`; Apply / OK commit
 //! the draft and persist it, Cancel discards it.
@@ -8,10 +8,10 @@ use daedalus_core::settings::{self, SettingDef, SettingKind, SettingValue, Setti
 use daedalus_core::{AppState, Command, CommandBus, WindowId, config::Config};
 use egui::{Align, Align2, Id, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::windows::modal;
 use crate::actions;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
 const NAV_W: f32 = 230.0;
 
@@ -112,7 +112,7 @@ fn nav_tree(ui: &mut Ui, page: SettingsPage, filter: &mut String, bus: &mut Comm
         } else if resp.hovered() {
             ui.painter().rect_filled(rect, 4.0, theme::HOVER);
         }
-        let color = if selected || p == SettingsPage::Labyrinth {
+        let color = if selected {
             theme::TEXT_EMPHASIS
         } else {
             theme::TEXT
@@ -155,7 +155,10 @@ fn page_content(
     );
     ui.add_space(18.0);
     match page {
-        SettingsPage::Labyrinth => labyrinth_page(ui, draft, bus),
+        SettingsPage::LanguageServers => {
+            super::settings_extra::language_servers_page(ui, draft, bus)
+        }
+        SettingsPage::FileTemplates => super::settings_extra::file_templates_page(ui, draft, bus),
         SettingsPage::Keymap => keymap_page(ui, filter),
         SettingsPage::Plugins => {
             widgets::text(
@@ -172,7 +175,7 @@ fn page_content(
         SettingsPage::Build => {
             widgets::text(
                 ui,
-                "Choose a sub-page: Compiler, Gradle or Daedalus Labyrinth.",
+                "Choose a sub-page: Compiler or Gradle.",
                 theme::ui_font(13.0),
                 theme::TEXT,
             );
@@ -251,137 +254,6 @@ fn setting_row(ui: &mut Ui, d: &'static SettingDef, draft: &Config, bus: &mut Co
             }
         }
         _ => {}
-    }
-}
-
-/// The artboard's page: build-tool cards, engine picker, grid size, options.
-fn labyrinth_page(ui: &mut Ui, draft: &Config, bus: &mut CommandBus) {
-    // Build tool cards.
-    label(ui, "Build tool");
-    let tools = ["Gradle", "Maven", "Daedalus Native"];
-    let current = match draft.get("build.tool") {
-        Some(SettingValue::Choice(i)) => i,
-        _ => 0,
-    };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let w = (ui.available_width() - 16.0) / 3.0;
-        for (i, name) in tools.iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
-            let selected = i == current;
-            let (fill, stroke) = if selected {
-                (theme::SELECTION, theme::ACCENT)
-            } else if resp.hovered() {
-                (theme::HOVER, theme::BORDER_INPUT)
-            } else {
-                (egui::Color32::TRANSPARENT, theme::BORDER_INPUT)
-            };
-            ui.painter().rect(
-                rect,
-                6.0,
-                fill,
-                Stroke::new(1.0, stroke),
-                egui::StrokeKind::Inside,
-            );
-            let r = ui.painter().text(
-                pos2(rect.left() + 12.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                *name,
-                theme::ui_font(13.0),
-                if selected {
-                    theme::TEXT_EMPHASIS
-                } else {
-                    theme::TEXT
-                },
-            );
-            if i == 0 {
-                ui.painter().text(
-                    pos2(r.right() + 6.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "· recommended",
-                    theme::ui_font(12.0),
-                    theme::TEXT_SECONDARY,
-                );
-            }
-            if resp.clicked() {
-                bus.push(Command::SetSetting {
-                    id: "build.tool",
-                    value: SettingValue::Choice(i),
-                });
-            }
-        }
-    });
-    ui.add_space(16.0);
-
-    // Maze engine.
-    label(ui, "Maze engine");
-    let engines = [
-        ("Thread solver", "carves with depth-first backtracking"),
-        ("Prim", "grows from a random frontier"),
-        ("Kruskal", "joins random disjoint sets"),
-    ];
-    let engine = match draft.get("labyrinth.engine") {
-        Some(SettingValue::Choice(i)) => i.min(2),
-        _ => 0,
-    };
-    let (name, blurb) = engines[engine];
-    egui::ComboBox::from_id_salt("labyrinth.engine")
-        .selected_text(format!("{name}   ({blurb})"))
-        .width(ui.available_width())
-        .show_ui(ui, |ui| {
-            for (i, (n, b)) in engines.iter().enumerate() {
-                if ui
-                    .selectable_label(i == engine, format!("{n}   ({b})"))
-                    .clicked()
-                {
-                    bus.push(Command::SetSetting {
-                        id: "labyrinth.engine",
-                        value: SettingValue::Choice(i),
-                    });
-                }
-            }
-        });
-    ui.add_space(16.0);
-
-    // Grid size: "64 by 48 cells".
-    label(ui, "Default grid size");
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
-        for (i, id) in ["labyrinth.grid_width", "labyrinth.grid_height"]
-            .into_iter()
-            .enumerate()
-        {
-            if i == 1 {
-                widgets::text(ui, "by", theme::ui_font(13.0), theme::TEXT_SECONDARY);
-            }
-            if let Some(SettingValue::Int(mut n)) = draft.get(id)
-                && ui
-                    .add_sized(
-                        vec2(90.0, 28.0),
-                        egui::DragValue::new(&mut n).range(2..=4096),
-                    )
-                    .changed()
-            {
-                bus.push(Command::SetSetting {
-                    id,
-                    value: SettingValue::Int(n),
-                });
-            }
-        }
-        widgets::text(ui, "cells", theme::ui_font(12.0), theme::TEXT_SECONDARY);
-    });
-    ui.add_space(16.0);
-
-    label(ui, "Options");
-    for id in [
-        "labyrinth.rerun",
-        "labyrinth.dead_ends",
-        "labyrinth.shortest",
-    ] {
-        if let Some(d) = settings::def(id) {
-            setting_row(ui, d, draft, bus);
-            ui.add_space(10.0);
-        }
     }
 }
 

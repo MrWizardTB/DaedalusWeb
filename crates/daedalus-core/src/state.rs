@@ -69,6 +69,10 @@ impl EditorTab {
     /// Read a file from disk.
     pub fn open(path: &Path) -> io::Result<Self> {
         let meta = std::fs::metadata(path)?;
+        // Devices and pipes (`/dev/zero`, a FIFO) report no size and never end.
+        if !meta.is_file() {
+            return Err(io::Error::other("not a regular file"));
+        }
         if meta.len() > MAX_FILE_BYTES {
             return Err(io::Error::other(format!(
                 "file is too large ({} MB)",
@@ -76,7 +80,13 @@ impl EditorTab {
             )));
         }
         let mut bytes = Vec::with_capacity(meta.len() as usize);
-        std::fs::File::open(path)?.read_to_end(&mut bytes)?;
+        // The file may grow after `metadata`: read at most the limit.
+        std::fs::File::open(path)?
+            .take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(io::Error::other("file is too large"));
+        }
         if bytes[..bytes.len().min(8192)].contains(&0) {
             return Err(io::Error::other("binary file"));
         }
@@ -94,12 +104,18 @@ impl EditorTab {
         let Some(path) = self.path.clone() else {
             return Err(io::Error::other("this tab has no file on disk"));
         };
+        // Write through a symlink to its target, so the link itself survives.
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
         let dir = path.parent().unwrap_or(Path::new("."));
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let tmp = dir.join(format!(".{name}.daedalus-tmp"));
         let result = (|| {
-            let mut file = std::fs::File::create(&tmp)?;
-            self.buffer.write_to(io::BufWriter::new(&mut file))?;
+            let file = std::fs::File::create(&tmp)?;
+            let mut out = io::BufWriter::new(file);
+            self.buffer.write_to(&mut out)?;
+            // Flush explicitly: a BufWriter dropped unflushed hides write
+            // errors (disk full), and the short file would replace the original.
+            let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
             file.sync_all()?;
             if let Ok(meta) = std::fs::metadata(&path) {
                 std::fs::set_permissions(&tmp, meta.permissions())?;
@@ -125,31 +141,7 @@ impl EditorTab {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ConsoleKind {
-    #[default]
-    Normal,
-    Dim,
-    Success,
-    Warning,
-    Error,
-    Info,
-}
-
-#[derive(Clone, Debug)]
-pub struct ConsoleLine {
-    pub kind: ConsoleKind,
-    pub text: String,
-}
-
-impl ConsoleLine {
-    pub fn new(kind: ConsoleKind, text: impl Into<String>) -> Self {
-        Self {
-            kind,
-            text: text.into(),
-        }
-    }
-}
+pub use crate::run::{ConsoleKind, ConsoleLine};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum RunStatus {
@@ -336,16 +328,7 @@ pub fn resolve_shell(requested: Option<&str>, configured: &str) -> String {
         .unwrap_or_else(|| "/bin/sh".into())
 }
 
-/// Look a program up on `PATH`.
-pub fn which(name: &str) -> Option<String> {
-    if name.contains('/') {
-        return Path::new(name).is_file().then(|| name.to_owned());
-    }
-    std::env::split_paths(crate::lsp::tool_path())
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
-        .map(|p| p.display().to_string())
-}
+pub use crate::lsp::which;
 
 #[derive(Clone, Debug, Default)]
 pub struct ProjectInfo {
@@ -404,6 +387,10 @@ pub struct FilePrompt {
     pub kind: FilePromptKind,
     /// Typed New entry: the name gets this kind's extension and template.
     pub new_kind: Option<file_ops::NewKind>,
+    /// File › New › template: its name (extension and text come from it).
+    pub template: Option<String>,
+    /// That template's extension.
+    pub template_ext: Option<String>,
     /// Folder the new item goes in, or the path being renamed.
     pub target: PathBuf,
     pub value: String,
@@ -411,15 +398,19 @@ pub struct FilePrompt {
 }
 
 impl FilePrompt {
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> std::borrow::Cow<'static, str> {
+        if let Some(t) = &self.template {
+            return t.clone().into();
+        }
         if let Some(k) = self.new_kind {
-            return k.label();
+            return k.label().into();
         }
         match self.kind {
             FilePromptKind::NewFile => "New File",
             FilePromptKind::NewDirectory => "New Directory",
             FilePromptKind::Rename => "Rename",
         }
+        .into()
     }
 
     /// Live validation shown under the field while typing.
@@ -445,6 +436,15 @@ impl FilePrompt {
 
     /// The name that will be created: the typed text plus any extension.
     pub fn file_name(&self) -> String {
+        if let Some(ext) = &self.template_ext {
+            let t = crate::file_templates::FileTemplate {
+                name: String::new(),
+                extension: ext.clone(),
+                body: String::new(),
+                origin: crate::file_templates::Origin::Custom,
+            };
+            return t.file_name(&self.value);
+        }
         match self.new_kind {
             Some(k) => k.file_name(&self.value),
             None => self.value.trim().to_owned(),
@@ -469,8 +469,6 @@ pub enum ServerPhase {
     Running(String),
     /// No server binary found; the text says what to install.
     Missing(String),
-    /// Being installed in the background; the text is the command.
-    Installing(String),
     /// Exited or failed to start.
     Stopped(String),
 }
@@ -498,7 +496,6 @@ impl ServerInfo {
             ServerPhase::Missing(hint) => {
                 format!("No {} language server ({hint})", lang.display_name())
             }
-            ServerPhase::Installing(what) => format!("Installing {what}…"),
             ServerPhase::Stopped(why) => format!("{who}: {why}"),
         }
     }
@@ -602,8 +599,6 @@ pub struct AppState {
     pub lsp_status: String,
     /// Language servers for the open project, by server family.
     pub servers: BTreeMap<Language, ServerInfo>,
-    /// Languages whose "install a server" banner was closed this session.
-    pub install_dismissed: BTreeSet<Language>,
     pub welcome_ui: WelcomeState,
     /// New Project wizard draft while it is open.
     pub wizard: Option<WizardState>,
@@ -850,7 +845,9 @@ impl AppState {
         let Some(root) = self.project.root.clone() else {
             return;
         };
-        if crate::lsp::candidates(family).is_empty() || self.servers.contains_key(&family) {
+        if crate::server_registry::ordered(family, None).is_empty()
+            || self.servers.contains_key(&family)
+        {
             return;
         }
         if crate::plugins::lsp_plugin(family).is_some_and(|p| !self.config.plugins.is_enabled(p.id))
@@ -869,92 +866,6 @@ impl AppState {
             language: family,
             root,
         });
-    }
-
-    pub(crate) fn install_server_pub(&mut self, lang: Language) -> Option<Command> {
-        self.install_server(lang)
-    }
-
-    /// Start a background install of `lang`'s server, if it has an
-    /// automatic recipe; otherwise say what to do.
-    fn install_server(&mut self, lang: Language) -> Option<Command> {
-        let family = lang.server_family();
-        let recipe = crate::servers::recipe(family);
-        if !recipe.is_automatic() {
-            let hint = recipe.describe();
-            self.report(format!("{} support: {hint}", family.display_name()), true);
-            return None;
-        }
-        if matches!(
-            self.servers.get(&family).map(|i| &i.phase),
-            Some(ServerPhase::Installing(_) | ServerPhase::Running(_))
-        ) {
-            return None;
-        }
-        let what = recipe.describe();
-        self.servers.insert(
-            family,
-            ServerInfo {
-                name: String::new(),
-                phase: ServerPhase::Installing(what.clone()),
-                caps: Default::default(),
-            },
-        );
-        self.report(
-            format!("Installing {} support: {what}", family.display_name()),
-            false,
-        );
-        self.refresh_lsp_status();
-        Some(Command::InstallLanguageServer(family))
-    }
-
-    /// An install finished: start the server, or show why it failed.
-    fn server_installed(&mut self, language: Language, result: Result<(), String>) {
-        match result {
-            Ok(()) => {
-                self.servers.remove(&language);
-                self.report(
-                    format!("{} support installed", language.display_name()),
-                    false,
-                );
-                // Every language of the family gets its server back.
-                self.request_server(language);
-                if self.dialog == Some(WindowId::Plugins) {
-                    self.effects.push(Command::ScanPlugins);
-                }
-            }
-            Err(e) => {
-                self.report(
-                    format!("Installing {} support failed: {e}", language.display_name()),
-                    true,
-                );
-                self.servers.insert(
-                    language,
-                    ServerInfo {
-                        name: String::new(),
-                        phase: ServerPhase::Missing(format!("install failed: {e}")),
-                        caps: Default::default(),
-                    },
-                );
-            }
-        }
-        self.refresh_lsp_status();
-    }
-
-    /// The banner the editor shows for the active file's language: its
-    /// server is missing (with an automatic install) or being installed.
-    pub fn install_banner(&self) -> Option<(Language, &ServerPhase)> {
-        let tab = self.active_tab()?;
-        tab.path.as_ref()?;
-        let family = tab.language.server_family();
-        if self.install_dismissed.contains(&family) {
-            return None;
-        }
-        let info = self.servers.get(&family)?;
-        match &info.phase {
-            ServerPhase::Missing(_) | ServerPhase::Installing(_) => Some((family, &info.phase)),
-            _ => None,
-        }
     }
 
     /// Files opened from the project start their language's server.
@@ -980,9 +891,7 @@ impl AppState {
         let mut other = None;
         for (lang, info) in &self.servers {
             match &info.phase {
-                ServerPhase::Starting | ServerPhase::Installing(_) => {
-                    busy = busy.or(Some(info.summary(*lang)))
-                }
+                ServerPhase::Starting => busy = busy.or(Some(info.summary(*lang))),
                 ServerPhase::Running(p) if !p.is_empty() => {
                     busy = busy.or(Some(info.summary(*lang)))
                 }
@@ -1116,10 +1025,35 @@ impl AppState {
                     draft.set(id, value);
                 }
             }
+            Command::SetPreferredServer { language, exe } => {
+                if let Some(draft) = &mut self.settings.draft {
+                    let key = language.server_family().display_name().to_owned();
+                    match exe {
+                        Some(e) => draft.lsp.preferred.insert(key, e),
+                        None => draft.lsp.preferred.remove(&key),
+                    };
+                }
+            }
+            Command::SaveFileTemplate { old_name, template } => {
+                if let Some(draft) = &mut self.settings.draft {
+                    crate::file_templates::upsert(&mut draft.file_templates, &old_name, template);
+                }
+            }
+            Command::RemoveFileTemplate(name) => {
+                if let Some(draft) = &mut self.settings.draft {
+                    crate::file_templates::remove(&mut draft.file_templates, &name);
+                }
+            }
+            Command::NewFromTemplate(name) => self.new_from_template(&name),
             Command::ApplySettings | Command::SettingsOk => {
                 if let Some(draft) = &self.settings.draft
                     && *draft != self.config
                 {
+                    if draft.lsp != self.config.lsp {
+                        // Restart servers so the new choice is used.
+                        self.servers.clear();
+                        self.effects.push(Command::StopLanguageServer);
+                    }
                     self.config = draft.clone();
                     self.effects.push(Command::SaveConfig);
                 }
@@ -1285,11 +1219,11 @@ impl AppState {
                     // Opened here: the app layer has no handler for
                     // OpenFile, so returning it as an effect lost it.
                     (NodeKind::File, Some(path)) => self.open_file(&path),
-                    (NodeKind::File, None) => self.open_placeholder_file(id),
+                    (NodeKind::File, None) => {}
                     _ => self.tree.toggle(id),
                 }
             }
-            Command::ShowWindow(w) if !crate::edition::has_tool_window(w) => {}
+            Command::ShowWindow(w) if !w.in_edition() => {}
             Command::ShowWindow(w) => {
                 self.show_window(w);
                 if w == WindowId::Terminal && self.terminals.sessions.is_empty() {
@@ -1457,13 +1391,6 @@ impl AppState {
                     info.caps = caps;
                 }
             }
-            Command::InstallServer(lang) => return self.install_server(lang),
-            Command::ServerInstalled { language, result } => {
-                self.server_installed(language, result)
-            }
-            Command::DismissInstall(lang) => {
-                self.install_dismissed.insert(lang.server_family());
-            }
             Command::SetProblemsScope(scope) => self.problems.scope = scope,
             Command::JumpToDiagnostic {
                 path,
@@ -1541,6 +1468,7 @@ impl AppState {
             | Command::StartLanguageServer { .. }
             | Command::StopLanguageServer
             | Command::CreateProject(_)
+            | Command::OpenInNewWindow(_)
             | Command::ProbeSdks
             | Command::OpenExternally(_)
             | Command::VcsRefresh(_)
@@ -1553,7 +1481,6 @@ impl AppState {
             | Command::ProfilerDetach
             | Command::DbRun { .. }
             | Command::LspInsight { .. }
-            | Command::InstallLanguageServer(_)
             | Command::VcsCommit { .. }
             | Command::RunGit(_) => return Some(cmd),
         }
@@ -1644,11 +1571,11 @@ impl AppState {
         self.start_run();
     }
 
-    /// Labyrinth › Re-run on save: after a save, run the last run
+    /// Build › Re-run on save: after a save, run the last run
     /// configuration again — only once something has been run in this
     /// session, and never interrupting a run that may not be restarted.
     fn rerun_on_save(&mut self) {
-        if !self.config.labyrinth.rerun_on_save || self.project.root.is_none() {
+        if !self.config.build.rerun_on_save || self.project.root.is_none() {
             return;
         }
         let restartable = self
@@ -1897,9 +1824,15 @@ impl AppState {
             WizardAction::SetBuild(i) => spec.build = i,
             WizardAction::SetJdk(v) => spec.jdk = v,
             WizardAction::SetKotlin(v) => spec.kotlin = v,
-            WizardAction::ToggleMazeStarter => spec.maze_starter = !spec.maze_starter,
             WizardAction::ToggleSampleTests => spec.sample_tests = !spec.sample_tests,
             WizardAction::ToggleGit => spec.git_init = !spec.git_init,
+            WizardAction::SelectNewProject => w.select_new_project(),
+            WizardAction::PickLanguage(l) => w.pick_language(l),
+            WizardAction::SetEmptyLanguage(l) => {
+                spec.language = l.and_then(new_project::language_named);
+            }
+            WizardAction::ToggleAdvanced => w.advanced = !w.advanced,
+            WizardAction::SetNewWindow(on) => w.new_window = on,
             WizardAction::Create => {
                 if let Err((_, e)) = spec.validate() {
                     w.progress = vec![Progress {
@@ -1925,9 +1858,24 @@ impl AppState {
         match result {
             Ok(dir) => {
                 let main = w.spec.main_file();
+                new_project::remember(&mut self.config.new_project, w);
+                let new_window = w.new_window && self.project.root.is_some();
+                self.effects.push(Command::SaveConfig);
                 self.wizard = None;
                 if self.dialog == Some(WindowId::NewProject) {
                     self.dialog = None;
+                }
+                if new_window {
+                    let target = main.map_or_else(|| dir.clone(), |rel| dir.join(rel));
+                    self.effects.push(Command::OpenInNewWindow(target));
+                    self.report(
+                        format!(
+                            "Created {} (opening in a new window)",
+                            crate::project::tilde(&dir)
+                        ),
+                        false,
+                    );
+                    return;
                 }
                 match self.open_project(&dir) {
                     Ok(()) => {
@@ -2156,9 +2104,10 @@ impl AppState {
             WindowId::Settings => self.settings.draft = Some(self.config.clone()),
             WindowId::Welcome => self.welcome_ui.refresh(&self.config.recent_projects),
             WindowId::NewProject => {
-                let mut w = WizardState::new(self.default_project_parent());
-                w.show_all_languages = self.config.editor.show_all_languages;
-                self.wizard = Some(w);
+                self.wizard = Some(WizardState::with_prefs(
+                    self.default_project_parent(),
+                    &self.config.new_project,
+                ));
             }
             WindowId::RunConfigurations => {
                 self.run_dialog = Some(RunDialog {
@@ -2223,75 +2172,9 @@ impl AppState {
             Placement::Right => self.layout.right = None,
         }
     }
-
-    // placeholder: sample-project files (no path on disk) until the Welcome screen in milestone 6
-    fn open_placeholder_file(&mut self, id: NodeId) {
-        let name = self.tree.node(id).name.clone();
-        let text = crate::placeholder::file_text(&name);
-        self.open_tab(EditorTab::new(name, None, TextBuffer::from_text(text)));
-    }
-
-    /// State matching the Main window artboard.
-    // placeholder: shown without a project argument until the Welcome screen in milestone 6
-    pub fn placeholder() -> Self {
-        use crate::placeholder as ph;
-        let mut s = Self {
-            project: ProjectInfo {
-                name: "labyrinth-core".into(),
-                root: None,
-            },
-            tree: ProjectTree::placeholder(),
-            run: RunState {
-                config_name: "MazeApp".into(),
-                status: RunStatus::Finished {
-                    secs: 1.4,
-                    success: true,
-                },
-                console: ph::run_console(),
-                ..RunState::default()
-            },
-            status: StatusInfo {
-                branch: "main".into(),
-                activity: "Indexing finished".into(),
-                error: false,
-                memory_used_mb: 0,
-                memory_total_mb: 0,
-            },
-            ..Self::default()
-        };
-        for name in ["ThreadSolver.kt", "MazeRenderer.kt", "build.gradle.kts"] {
-            s.editors.push(EditorTab::new(
-                name,
-                None,
-                TextBuffer::from_text(ph::file_text(name)),
-            ));
-        }
-        s.active_editor = Some(0);
-        s.selected_node = s
-            .tree
-            .nodes
-            .iter()
-            .position(|n| n.name == "ThreadSolver.kt");
-        if let Some(tab) = s.editors.first_mut() {
-            // Caret on `carve`, so the current-line highlight is visible.
-            let idx = tab
-                .buffer
-                .char_idx(crate::buffer::LineCol { line: 10, col: 8 });
-            tab.buffer.set_cursor(idx, false);
-        }
-        s
-    }
 }
 
-/// Current branch from `.git/HEAD`: an instant answer for the status bar
-/// and Welcome list before the libgit2 snapshot arrives.
-pub(crate) fn read_git_branch(root: &Path) -> Option<String> {
-    let head = std::fs::read_to_string(root.join(".git/HEAD")).ok()?;
-    Some(match head.trim().strip_prefix("ref: refs/heads/") {
-        Some(branch) => branch.to_owned(),
-        None => head.trim().chars().take(7).collect(),
-    })
-}
+use crate::vcs::read_git_branch;
 
 // ---- Project tree file actions --------------------------------------------------
 
@@ -2306,6 +2189,40 @@ impl AppState {
         from_selection.or_else(|| self.project.root.clone().map(|r| (r, true)))
     }
 
+    /// File › New › a template from Settings › File and Code Templates.
+    fn new_from_template(&mut self, name: &str) {
+        let Some(t) = crate::file_templates::find(&self.config.file_templates, name) else {
+            self.report(
+                format!(
+                    "No file template \"{name}\" in {}",
+                    crate::edition::PRODUCT_NAME
+                ),
+                true,
+            );
+            return;
+        };
+        let Some((path, is_dir)) = self.file_target() else {
+            return;
+        };
+        let folder = if is_dir {
+            path
+        } else {
+            match path.parent() {
+                Some(p) => p.to_path_buf(),
+                None => return,
+            }
+        };
+        self.file_prompt = Some(FilePrompt {
+            kind: FilePromptKind::NewFile,
+            new_kind: None,
+            template: Some(t.name),
+            template_ext: Some(t.extension),
+            target: folder,
+            value: String::new(),
+            error: None,
+        });
+    }
+
     fn file_action(&mut self, action: FileAction) -> Option<Command> {
         let (path, is_dir) = self.file_target()?;
         let folder = if is_dir {
@@ -2315,6 +2232,14 @@ impl AppState {
         };
         let is_root = self.project.root.as_deref() == Some(path.as_path());
         match action {
+            FileAction::NewOfKind(k) if !crate::edition::allows(k.language()) => self.report(
+                format!(
+                    "{} is not part of {}",
+                    k.label(),
+                    crate::edition::PRODUCT_NAME
+                ),
+                true,
+            ),
             FileAction::NewFile | FileAction::NewDirectory | FileAction::NewOfKind(_) => {
                 self.file_prompt = Some(FilePrompt {
                     kind: if action == FileAction::NewDirectory {
@@ -2326,6 +2251,8 @@ impl AppState {
                         FileAction::NewOfKind(k) => Some(k),
                         _ => None,
                     },
+                    template: None,
+                    template_ext: None,
                     target: folder,
                     value: String::new(),
                     error: None,
@@ -2338,6 +2265,8 @@ impl AppState {
                 self.file_prompt = Some(FilePrompt {
                     kind: FilePromptKind::Rename,
                     new_kind: None,
+                    template: None,
+                    template_ext: None,
                     value: path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
@@ -2402,7 +2331,19 @@ impl AppState {
         let result = match prompt.kind {
             FilePromptKind::NewFile => {
                 let name = prompt.file_name();
-                let contents = file_ops::template_for(&prompt.target.join(&name), prompt.new_kind);
+                let path = prompt.target.join(&name);
+                let template = prompt
+                    .template
+                    .as_deref()
+                    .or(prompt.new_kind.map(|k| k.label()))
+                    .and_then(|n| crate::file_templates::find(&self.config.file_templates, n));
+                let contents = match template {
+                    Some(t) => crate::file_templates::render(
+                        &t.body,
+                        &crate::file_templates::Vars::for_file(&path, self.project.root.as_deref()),
+                    ),
+                    None => file_ops::template_for(&path, prompt.new_kind),
+                };
                 file_ops::create_file(&prompt.target, &name, &contents)
             }
             FilePromptKind::NewDirectory => file_ops::create_dir(&prompt.target, &name),
@@ -2667,9 +2608,23 @@ mod tests {
         assert_eq!(s.active_tab().unwrap().buffer.rope().to_string(), "\t");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn devices_and_folders_never_open_as_files() {
+        for p in ["/dev/zero", "/dev/urandom", "/tmp"] {
+            let p = Path::new(p);
+            if p.exists() {
+                assert!(EditorTab::open(p).is_err(), "{}", p.display());
+            }
+        }
+    }
+
     #[test]
     fn tabs_close_and_cycle() {
-        let mut s = AppState::placeholder();
+        let mut s = AppState::default();
+        for name in ["Solver.kt", "Renderer.kt", "build.gradle.kts"] {
+            s.open_tab(EditorTab::new(name, None, TextBuffer::default()));
+        }
         assert_eq!(s.editors.len(), 3);
         s.apply(Command::ActivateTab(2));
         s.apply(Command::NextTab);
@@ -2680,7 +2635,7 @@ mod tests {
         assert_eq!(s.active_editor, Some(1));
         s.apply(Command::CloseTab(0));
         assert_eq!(s.active_editor, Some(0));
-        assert_eq!(s.editors[0].title, "MazeRenderer.kt");
+        assert_eq!(s.editors[0].title, "Renderer.kt");
         s.apply(Command::CloseActiveTab);
         assert_eq!(s.active_editor, None);
     }
@@ -2696,22 +2651,6 @@ mod tests {
         assert_eq!(s.active_tab().unwrap().buffer.len_chars(), 0);
         s.apply(Command::Paste("again".into()));
         assert_eq!(s.active_tab().unwrap().buffer.rope().to_string(), "again");
-    }
-
-    #[test]
-    fn opening_placeholder_node_opens_a_tab() {
-        let mut s = AppState::placeholder();
-        let main = s
-            .tree
-            .nodes
-            .iter()
-            .position(|n| n.name == "Main.kt")
-            .unwrap();
-        s.apply(Command::OpenNode(main));
-        assert_eq!(s.active_tab().unwrap().title, "Main.kt");
-        let dirs = s.tree.nodes.iter().position(|n| n.name == "model").unwrap();
-        s.apply(Command::OpenNode(dirs));
-        assert!(s.tree.node(dirs).expanded);
     }
 
     #[test]
@@ -2766,6 +2705,8 @@ mod tests {
 
     #[test]
     fn run_lifecycle() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let dir = std::env::temp_dir().join(format!("daedalus-runstate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"maze\"\n").unwrap();
@@ -2826,6 +2767,8 @@ mod tests {
 
     #[test]
     fn rerun_on_save_after_a_run() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let dir = std::env::temp_dir().join(format!("daedalus-rerun-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -2854,13 +2797,13 @@ mod tests {
         assert!(!started(&s.apply(Command::Save)));
         type_x(&mut s);
         assert!(started(&s.apply(Command::Save)));
-        // Off in Settings › Labyrinth: no re-run.
+        // Off in Settings › Compiler: no re-run.
         s.apply(Command::RunFinished {
             code: Some(0),
             millis: 10,
             stopped: false,
         });
-        s.config.labyrinth.rerun_on_save = false;
+        s.config.build.rerun_on_save = false;
         type_x(&mut s);
         assert!(!started(&s.apply(Command::SaveAll)));
         let _ = std::fs::remove_dir_all(dir);
@@ -2920,6 +2863,8 @@ mod tests {
 
     #[test]
     fn opening_a_cargo_project_starts_rust_analyzer() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let dir = std::env::temp_dir().join(format!("daedalus-lsp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
@@ -2937,6 +2882,8 @@ mod tests {
 
     #[test]
     fn one_server_per_language_and_missing_reported_once() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let dir = m6_dir("servers");
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
         std::fs::write(dir.join("tool.go"), "package main\n").unwrap();
@@ -3003,6 +2950,8 @@ mod tests {
 
     #[test]
     fn tree_new_rename_delete_follow_tabs() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let dir = m6_dir("files");
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
         std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -3111,6 +3060,8 @@ mod tests {
 
     #[test]
     fn typed_new_cut_copy_paste_and_terminal_here() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         use crate::file_ops::NewKind;
         let dir = m6_dir("clip");
         std::fs::create_dir_all(dir.join("src/main/kotlin/dev/maze")).unwrap();
@@ -3192,6 +3143,8 @@ mod tests {
 
     #[test]
     fn wizard_steps_create_and_opens_the_new_project() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let parent = m6_dir("wizard");
         let mut s = AppState::default();
         s.config.touch_recent(&parent.join("old"), "old", 1);
@@ -3244,6 +3197,8 @@ mod tests {
 
     #[test]
     fn run_configurations_dialog_edits_and_persists() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let dir = m6_dir("runcfg");
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"maze\"\n").unwrap();
         let mut s = AppState::default();

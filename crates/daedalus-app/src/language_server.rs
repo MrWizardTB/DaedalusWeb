@@ -548,12 +548,12 @@ mod tests {
         ran
     }
 
-    /// The servers Install downloads (jdtls, kotlin-language-server,
-    /// marksman) and clangd from PyPI answer completion for real.
-    /// `DAEDALUS_SERVERS_DIR=… cargo test -p daedalus-app -- --ignored downloaded`
+    /// jdtls, kotlin-language-server, marksman and clangd, when installed
+    /// on PATH by the user, answer completion for real.
+    /// `cargo test -p daedalus-app -- --ignored path_servers`
     #[test]
     #[ignore]
-    fn downloaded_servers_complete() {
+    fn path_servers_complete() {
         let root = std::env::temp_dir().join(format!("daedalus-dl-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -590,11 +590,12 @@ mod tests {
         ];
         let ran = complete_cases(&root, &cases, Duration::from_secs(240));
         let _ = std::fs::remove_dir_all(&root);
-        eprintln!("{ran} downloaded-server cases ran");
+        eprintln!("{ran} PATH-server cases ran");
     }
 
     /// Server-only languages complete through the same path as the rest.
-    /// `DAEDALUS_SERVERS_DIR=… cargo test -p daedalus-app -- --ignored extra_languages_complete`
+    /// Needs their servers on PATH.
+    /// `cargo test -p daedalus-app -- --ignored extra_languages_complete`
     #[test]
     #[ignore]
     fn extra_languages_complete() {
@@ -613,96 +614,12 @@ mod tests {
         ];
         let ran = complete_cases(&root, &cases, Duration::from_secs(60));
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(ran, cases.len(), "a server was not installed");
-    }
-
-    /// Every server-only language whose Install works here: install it
-    /// into `$DAEDALUS_SERVERS_DIR`, start it, and wait for its answer to
-    /// `initialize`. `DAEDALUS_EXTRA_LANGS=Zig,LaTeX` limits the run.
-    /// `DAEDALUS_SERVERS_DIR=… cargo test -p daedalus-app -- --ignored extra_servers`
-    #[test]
-    #[ignore]
-    fn extra_servers_install_and_initialize() {
-        use daedalus_core::servers;
-        if std::env::var_os("DAEDALUS_SERVERS_DIR").is_none() {
-            eprintln!("set DAEDALUS_SERVERS_DIR; skipping");
-            return;
-        }
-        let dir = servers::managed_dir().unwrap();
-        let only = std::env::var("DAEDALUS_EXTRA_LANGS").ok();
-        let root = std::env::temp_dir().join(format!("daedalus-extra-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let (mut ok, mut failed, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
-        for lang in Language::every().filter(|l| l.extra().is_some()) {
-            let name = lang.display_name();
-            if only
-                .as_deref()
-                .is_some_and(|o| !o.split(',').any(|n| n.eq_ignore_ascii_case(name)))
-            {
-                continue;
-            }
-            // A server that runs on a missing toolchain (crystalline
-            // without `crystal`) cannot be checked here.
-            if let Some(why) = servers::install_blocker(lang) {
-                skipped.push(format!("{name}: {why}"));
-                continue;
-            }
-            if lsp::find_server_in(lang, None).is_none() {
-                match servers::plan(lang, &dir, lsp::locate_exe) {
-                    Err(why) => {
-                        skipped.push(format!("{name}: {why}"));
-                        continue;
-                    }
-                    Ok(steps) => {
-                        if let Err(e) = servers::run_steps(&steps) {
-                            failed.push(format!("{name}: install: {e}"));
-                            continue;
-                        }
-                    }
-                }
-            }
-            let Some(spec) = lsp::find_server_in(lang, None) else {
-                failed.push(format!("{name}: installed but not found"));
-                continue;
-            };
-            let mut server = match LanguageServer::start(lang, &spec, root.clone(), || {}) {
-                Ok(s) => s,
-                Err(e) => {
-                    failed.push(format!("{name}: {e}"));
-                    continue;
-                }
-            };
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let mut ready = false;
-            let mut alive = true;
-            while alive && !ready && Instant::now() < deadline {
-                let mut out = Vec::new();
-                alive = server.poll(&mut out);
-                ready = out.iter().any(|c| matches!(c, Command::ServerCaps { .. }));
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            let tail = server
-                .stderr_tail
-                .lock()
-                .map(|t| t.back().cloned().unwrap_or_default())
-                .unwrap_or_default();
-            server.shutdown();
-            if ready {
-                ok.push(format!("{name} ({})", spec.program.display()));
-            } else {
-                failed.push(format!("{name}: no initialize answer ({tail})"));
-            }
-        }
-        eprintln!("ready:\n  {}", ok.join("\n  "));
-        eprintln!("cannot install here:\n  {}", skipped.join("\n  "));
-        eprintln!("failed:\n  {}", failed.join("\n  "));
-        assert!(failed.is_empty(), "{failed:#?}");
+        assert_eq!(ran, cases.len(), "a server is not on PATH");
     }
 
     /// Real web servers (vscode-langservers-extracted): HTML tags after
     /// `<`, CSS properties and values, and the trigger characters each
-    /// server announces. Finds them on PATH or in the IDE's server folder
-    /// (`DAEDALUS_SERVERS_DIR`). `cargo test -p daedalus-app -- --ignored`
+    /// server announces. Finds them on PATH. `cargo test -p daedalus-app -- --ignored`
     #[test]
     #[ignore]
     fn web_servers_complete_html_and_css() {

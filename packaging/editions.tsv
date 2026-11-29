@@ -2,15 +2,10 @@
 1	web	Daedalus Web	dev.daedalus.IDEA.Web	#4C9AFF	HTML,CSS,SCSS,Less,JavaScript,TypeScript,Vue,Svelte,JSON,Markdown		HTML, CSS/SCSS/Less, JS/TS, React, Vue, Svelte
 2	java	Daedalus Java	dev.daedalus.IDEA.Java	#F0883E	Java,Kotlin,Groovy,XML,Markdown	gradle,maven	Java, Kotlin, Groovy
 3	cs	Daedalus C#	dev.daedalus.IDEA.CSharp	#A371F7	C#,F#,XML,JSON,Markdown		C#, F#, Razor (.NET)
-4	c	Daedalus C	dev.daedalus.IDEA.C	#7D8CF0	C,Shell Script,Markdown		C11/C17/C23
-5	cpp	Daedalus C++	dev.daedalus.IDEA.Cpp	#F778BA	C++,C,Shell Script,Markdown		C++20/23
-6	asm	Daedalus Assembly	dev.daedalus.IDEA.Asm	#9DA7B3	C,Shell Script,Markdown		x86_64, ARM64, RISC-V assembly
-7	rust	Daedalus Rust	dev.daedalus.IDEA.Rust	#E8A27C	Rust,TOML,Markdown		Rust
-8	python	Daedalus Python	dev.daedalus.IDEA.Python	#FFD43B	Python,TOML,Markdown		Python
-9	ruby	Daedalus Ruby	dev.daedalus.IDEA.Ruby	#F2555A	Ruby,YAML,Markdown		Ruby, ERB
-10	lua	Daedalus Lua	dev.daedalus.IDEA.Lua	#2DD4BF	Lua,Luau,Fennel,Markdown		Lua 5.4, LuaJIT, Luau
-11	go	Daedalus Go	dev.daedalus.IDEA.Go	#3FC5E8	Go,Markdown		Go
-12	embedded	Daedalus Systems & Embedded	dev.daedalus.IDEA.Embedded	#A3E635	Zig,Odin,Nim,V,C,Markdown		Zig, Odin, Nim, V
-13	functional	Daedalus Functional	dev.daedalus.IDEA.Functional	#E879F9	Haskell,OCaml,Elixir,Clojure,Erlang,Gleam,Markdown		Haskell, OCaml, Elixir, Clojure
-14	mobile	Daedalus Mobile & Apple	dev.daedalus.IDEA.Mobile	#FF7A59	Swift,Dart,Markdown		Swift, Dart, Flutter
-15	devops	Daedalus DevOps & Data	dev.daedalus.IDEA.DevOps	#3FB950	Shell Script,Dockerfile,YAML,Terraform,JSON,TOML,Markdown	database	SQL, Shell, Dockerfile, YAML, Terraform
+4	cpp	Daedalus C/C++ & Assembly	dev.daedalus.IDEA.Cpp	#F778BA	C++,C,Shell Script,Markdown		C, C++20/23, Assembly (.s/.asm run via Run Current File)
+5	rust	Daedalus Rust	dev.daedalus.IDEA.Rust	#E8A27C	Rust,TOML,Markdown		Rust
+6	python	Daedalus Python	dev.daedalus.IDEA.Python	#FFD43B	Python,TOML,Markdown		Python
+7	scripting	Daedalus Scripting	dev.daedalus.IDEA.Scripting	#F2555A	Ruby,Lua,Luau,Fennel,YAML,Markdown		Ruby, ERB, Lua, Luau, Fennel
+8	go	Daedalus Go	dev.daedalus.IDEA.Go	#3FC5E8	Go,Markdown		Go
+9	mobile	Daedalus Mobile & Apple	dev.daedalus.IDEA.Mobile	#FF7A59	Swift,Dart,Markdown		Swift, Dart, Flutter
+10	devops	Daedalus DevOps & Data	dev.daedalus.IDEA.DevOps	#3FB950	Shell Script,Dockerfile,YAML,Terraform,JSON,TOML,Markdown	database	SQL, Shell, Dockerfile, YAML, Terraform

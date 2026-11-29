@@ -1,4 +1,4 @@
-//! daedalusIDEA desktop binary.
+//! Daedalus desktop binary.
 
 // Release builds on Windows: no console window behind the IDE.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build and package daedalusIDEA (or one edition) for Linux.
+# Build and package daedalus (or one edition) for Linux.
 #   dist/<app>-<ver>-linux-<arch>.tar.gz   portable: bin + icon + .desktop + install.sh
 #   dist/<pkg>_<ver>_<debarch>.deb         Debian/Ubuntu/Mint (needs dpkg-deb)
 #   dist/<app>-<ver>-<arch>.AppImage       only when appimagetool is installed
-# <app>/<pkg> = daedalusIDEA/daedalusidea, or daedalusIDEA-<slug>/daedalusidea-<slug>.
+# <app>/<pkg> = daedalus/daedalus, or daedalus-<slug>/daedalus-<slug>.
 # Usage: [EDITION=<slug>] scripts/package-linux [--no-build]
 set -euo pipefail
 source "$(dirname "$0")/package-common.sh"
@@ -23,6 +23,7 @@ render <"$ROOT/packaging/linux/app.desktop.in" >"$WORK/$APP_ID.desktop"
 stage() { # $1 = prefix dir
     local p="$1"
     install -Dm755 "$EXE" "$p/bin/$BIN"
+    install -Dm755 "$(dirname "$EXE")/$BIN-ls" "$p/bin/$BIN-ls"
     install -Dm644 "$WORK/$APP_ID.desktop" "$p/share/applications/$APP_ID.desktop"
     install -Dm644 "$ICONS/daedalus.svg" "$p/share/icons/hicolor/scalable/apps/$APP_ID.svg"
     for n in 16 32 48 64 128 256 512; do

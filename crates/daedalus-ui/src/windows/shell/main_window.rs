@@ -157,11 +157,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn title_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
-        let (logo, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-        icons::paint(ui.painter(), logo, Icon::Logo, theme::ACCENT);
-        if let Some(label) = theme::edition_label() {
-            edition_chip(ui, label);
+        let (logo, logo_resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+        if let Some(e) = daedalus_core::edition::current() {
+            logo_resp.on_hover_text(format!("{}\n{}", e.product, e.summary));
         }
+        icons::paint(ui.painter(), logo, Icon::Logo, theme::ACCENT);
 
         // MenuBar claims the full row, so the rest of the bar lives inside it.
         egui::MenuBar::new().ui(ui, |ui| {
@@ -177,26 +177,6 @@ fn title_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             title_bar_tail(ui, state, bus);
         });
     });
-}
-
-/// Accent-tinted chip naming the edition ("Rust") next to the logo.
-fn edition_chip(ui: &mut Ui, label: &str) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::semibold(11.5), theme::ACCENT);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(16.0, 6.0), Sense::hover());
-    let p = ui.painter();
-    p.rect(
-        rect,
-        10.0,
-        theme::accent_tint(30),
-        Stroke::new(1.0, theme::accent_tint(90)),
-        egui::StrokeKind::Inside,
-    );
-    p.galley(rect.center() - galley.size() / 2.0, galley, theme::ACCENT);
-    if let Some(e) = daedalus_core::edition::current() {
-        resp.on_hover_text(format!("{}\n{}", e.product, e.summary));
-    }
 }
 
 fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
@@ -335,7 +315,10 @@ fn strip_button(
     if open {
         let r = resp.rect;
         ui.painter().rect_filled(
-            Rect::from_min_max(pos2(r.left() - 5.0, r.top() + 5.0), pos2(r.left() - 3.0, r.bottom() - 5.0)),
+            Rect::from_min_max(
+                pos2(r.left() - 5.0, r.top() + 5.0),
+                pos2(r.left() - 3.0, r.bottom() - 5.0),
+            ),
             1.0,
             theme::ACCENT,
         );
@@ -350,7 +333,7 @@ fn right_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         ui.spacing_mut().item_spacing.y = 6.0;
         for w in [WindowId::Gradle, WindowId::Database, WindowId::Maven]
             .into_iter()
-            .filter(|w| daedalus_core::edition::has_tool_window(*w))
+            .filter(|w| w.in_edition())
         {
             if widgets::vertical_label(ui, w.title(), state.is_window_open(w)).clicked() {
                 bus.push(Command::ToggleWindow(w));
@@ -516,6 +499,7 @@ fn tree_keys(
 fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
     use daedalus_core::file_ops::NewKind;
     ui.set_min_width(240.0);
+    let mut pick: Option<Command> = None;
     let mut item = |ui: &mut Ui, label: &str, hint: &str, action: FileAction, enabled: bool| {
         let b = egui::Button::new(label).shortcut_text(
             RichText::new(hint)
@@ -552,11 +536,10 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
             item(ui, kind.label(), "", FileAction::NewOfKind(*kind), true);
         }
         // Every other language the IDE knows, alphabetically.
-        let show_all = state.config.editor.show_all_languages;
         let mut rest: Vec<NewKind> = NewKind::all()
             .into_iter()
             .filter(|k| !shown.contains(k))
-            .filter(|k| daedalus_core::edition::offers_language(k.language().display_name(), show_all))
+            .filter(|k| daedalus_core::edition::allows(k.language()))
             .collect();
         rest.sort_by_key(|k| k.label().to_lowercase());
         ui.menu_button("More Languages", |ui| {
@@ -568,6 +551,28 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
                         item(ui, kind.label(), "", FileAction::NewOfKind(kind), true);
                     }
                 });
+        });
+        // Settings › Editor › File and Code Templates, as in JetBrains IDEs.
+        let templates = daedalus_core::file_templates::all(&state.config.file_templates);
+        ui.menu_button("From Template", |ui| {
+            ui.set_min_width(220.0);
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    for t in &templates {
+                        if ui.button(&t.name).clicked() {
+                            pick = Some(Command::NewFromTemplate(t.name.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+            ui.separator();
+            if ui.button("Edit File Templates…").clicked() {
+                pick = Some(Command::ShowSettingsPage(
+                    daedalus_core::settings::SettingsPage::FileTemplates,
+                ));
+                ui.close();
+            }
         });
     });
     ui.separator();
@@ -606,6 +611,9 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
     });
     ui.separator();
     item(ui, "Reload from Disk", "", FileAction::Reload, true);
+    if let Some(c) = pick {
+        bus.push(c);
+    }
 }
 
 fn tree_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, id: usize, depth: usize) {
@@ -859,7 +867,12 @@ pub(crate) fn run_console(ui: &mut Ui, state: &AppState) {
         if rect.height() > 110.0 {
             let c = rect.center() - vec2(0.0, 44.0);
             p.circle_filled(c, 20.0, theme::accent_tint(22));
-            icons::paint(p, icons::icon_rect(c, 18.0), Icon::Play, theme::accent_tint(200));
+            icons::paint(
+                p,
+                icons::icon_rect(c, 18.0),
+                Icon::Play,
+                theme::accent_tint(200),
+            );
         }
         p.text(
             rect.center() - vec2(0.0, 10.0),

@@ -139,7 +139,7 @@ fn welcome_lists_recents_and_wizard_creates_a_project() {
     for width in [1440.0, 1280.0] {
         let h = Harness::new(state_clone(&state), width);
         for s in [
-            "daedalusIDEA",
+            daedalus_core::edition::PRODUCT_NAME,
             "Recent projects",
             "ariadne",
             "Rust · Cargo",
@@ -150,18 +150,42 @@ fn welcome_lists_recents_and_wizard_creates_a_project() {
         }
     }
 
+    // Each edition lists only its own languages' templates: the C++ one
+    // never shows in Java, the Rust one only in Rust (and the all-languages
+    // build). The create flow below needs the Rust template.
     let mut h = Harness::new(state, 1440.0);
     h.click("New Project");
     assert_eq!(h.state.dialog, Some(WindowId::NewProject));
-    assert!(h.has("Language & template") && h.has("Maze Solver") && h.has("C++ CMake"));
+    assert!(h.has("Language & template"));
+    let offers = daedalus_core::edition::offers_language;
+    for (template, language) in [
+        ("C++ CMake", "C++"),
+        ("Rust CLI", "Rust"),
+        ("Java Application", "Java"),
+        ("Python Package", "Python"),
+        ("Go Service", "Go"),
+    ] {
+        assert_eq!(h.has(template), offers(language), "{template}");
+    }
+    if !offers("Rust") {
+        let _ = std::fs::remove_dir_all(recent);
+        let _ = std::fs::remove_dir_all(parent);
+        return;
+    }
     // The wizard proposes the parent of the most recent existing project.
     h.state
         .apply(Command::Wizard(daedalus_core::WizardAction::SetParent(
             parent.clone(),
         )));
+    // The all-languages list is long: search, as a user would.
+    h.state
+        .apply(Command::Wizard(daedalus_core::WizardAction::SetFilter(
+            "rust".into(),
+        )));
+    h.settle();
     h.click("Rust CLI");
     h.click("Next");
-    assert!(h.has("Project name") && h.has("Location") && h.has("Build system"));
+    assert!(h.has("Name:") && h.has("Location:") && h.has("Build system:"));
     h.click("Next");
     assert!(h.has("Ready to create untitled"), "{:?}", h.texts);
     assert!(h.has("Cargo") && h.has("Initialise repository"));
@@ -192,6 +216,12 @@ fn run_configurations_and_project_structure_render_real_data() {
     state.apply(Command::OpenProject(dir.clone()));
     state.apply(Command::ShowWindow(WindowId::RunConfigurations));
     let mut h = Harness::new(state, 1280.0);
+    if !daedalus_core::edition::allows(daedalus_core::Language::Rust) {
+        // No Cargo configurations outside the Rust edition.
+        assert!(h.has("Run/Debug Configurations") && !h.has("cargo test"));
+        let _ = std::fs::remove_dir_all(dir);
+        return;
+    }
     assert!(h.has("Run/Debug Configurations") && h.has("cargo test"));
     assert!(h.has("cargo run --color never"), "command-line preview");
     h.click("cargo test");
@@ -216,4 +246,81 @@ fn run_configurations_and_project_structure_render_real_data() {
     h.click("SDKs");
     assert!(h.has("cargo 1.99.0"));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// IntelliJ-style New Project: sidebar with New Project, Empty Project and
+/// this edition's generators; Language buttons; a form; review with the
+/// file tree preview. Nothing from another edition shows.
+#[test]
+fn new_project_wizard_has_the_idea_layout() {
+    use daedalus_core::new_project::{Template, new_project_languages};
+    let parent = tmp("idea-wizard");
+    let mut state = AppState::default();
+    state.apply(Command::ShowWindow(WindowId::NewProject));
+    state.apply(Command::Wizard(daedalus_core::WizardAction::SetParent(
+        parent.clone(),
+    )));
+    let mut h = Harness::new(state, 1440.0);
+    h.settle();
+    for s in ["New Project", "Empty Project", "GENERATORS", "Files"] {
+        assert!(h.has(s), "{s:?} missing");
+    }
+    let langs = new_project_languages();
+    assert!(!langs.is_empty());
+    for l in &langs {
+        assert!(h.has(l), "Language button {l}");
+    }
+    // Generators of other editions never show.
+    let offers = daedalus_core::edition::offers_language;
+    for (title, lang) in [
+        ("Spring Boot Web", "Java"),
+        ("Axum Web Service", "Rust"),
+        ("FastAPI Service", "Python"),
+        ("Gin Web Service", "Go"),
+        ("Express API", "JavaScript"),
+        ("ASP.NET Core Web API", "C#"),
+        ("Flutter App", "Dart"),
+        ("Terraform Module", "Terraform"),
+    ] {
+        if !offers(lang) {
+            assert!(!h.has(title), "{title} outside its edition");
+        }
+    }
+    // Pick a template whose title is not also a Language button ("Shell
+    // Script"), then walk the steps.
+    let generator = Template::all()
+        .into_iter()
+        .find(|t| *t != Template::Empty && offers(t.language()) && !langs.contains(&t.title()))
+        .unwrap();
+    h.click(generator.title());
+    assert_eq!(h.state.wizard.as_ref().unwrap().spec.template, generator);
+    assert!(!h.state.wizard.as_ref().unwrap().generic);
+    h.state.apply(Command::Wizard(
+        daedalus_core::WizardAction::SelectNewProject,
+    ));
+    h.settle();
+    assert!(h.state.wizard.as_ref().unwrap().generic);
+    h.click("Next");
+    for s in [
+        "Name:",
+        "Location:",
+        "Build system:",
+        "Open in:",
+        "Create Git repository",
+    ] {
+        assert!(h.has(s), "{s:?} on Details");
+    }
+    assert!(h.has("Project will be created in:"));
+    h.click("▸  Advanced Settings");
+    assert!(h.state.wizard.as_ref().unwrap().advanced);
+    assert!(h.has("ArtifactId:"));
+    h.click("New window");
+    assert!(h.state.wizard.as_ref().unwrap().new_window);
+    h.click("Next");
+    assert!(h.has("Review & create") && h.has("Open in"));
+    // No project is open here, so it opens in this window.
+    assert!(h.has("This window"));
+    assert!(h.texts.iter().any(|(_, t)| t.starts_with("Files (")));
+    assert!(h.has("README.md"), "file tree preview");
+    let _ = std::fs::remove_dir_all(parent);
 }

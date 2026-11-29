@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "daedalus-app"
 description = "Daedalus Web desktop binary"
 version.workspace = true
@@ -9,6 +10,11 @@ license.workspace = true
 [[bin]]
 name = "daedalus"
 path = "src/main.rs"
+
+# Bundled fallback language server (see daedalus_core::ls_server).
+[[bin]]
+name = "daedalus-ls"
+path = "src/bin/daedalus_ls.rs"
 
 [dependencies]
 daedalus-core.workspace = true
@@ -25,19 +31,16 @@ serde_json.workspace = true
 # --no-default-features so only their own windows are compiled in.
 default = ["edition-web"]
 database = ["daedalus-core/database"]
+# Every grammar and tool window (the Daedalus build).
+all-languages = ["daedalus-core/all-grammars", "database"]
 edition-web = ["daedalus-core/edition-web"]
 edition-java = ["daedalus-core/edition-java"]
 edition-cs = ["daedalus-core/edition-cs"]
-edition-c = ["daedalus-core/edition-c"]
 edition-cpp = ["daedalus-core/edition-cpp"]
-edition-asm = ["daedalus-core/edition-asm"]
 edition-rust = ["daedalus-core/edition-rust"]
 edition-python = ["daedalus-core/edition-python"]
-edition-ruby = ["daedalus-core/edition-ruby"]
-edition-lua = ["daedalus-core/edition-lua"]
+edition-scripting = ["daedalus-core/edition-scripting"]
 edition-go = ["daedalus-core/edition-go"]
-edition-embedded = ["daedalus-core/edition-embedded"]
-edition-functional = ["daedalus-core/edition-functional"]
 edition-mobile = ["daedalus-core/edition-mobile"]
 edition-devops = ["daedalus-core/edition-devops"]
 

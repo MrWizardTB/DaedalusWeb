@@ -1,6 +1,7 @@
 [package]
+publish = false
 name = "daedalus-ui"
-description = "egui windows for daedalusIDEA (one file per window)"
+description = "egui windows for Daedalus (one file per window)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

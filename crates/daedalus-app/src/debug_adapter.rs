@@ -279,8 +279,14 @@ mod tests {
     /// a real gdb → events back into AppState.
     #[test]
     fn app_state_drives_a_real_gdb_session() {
+        use daedalus_core::Language::{C, Cpp, Go, Rust};
         use daedalus_core::debug_state::DebugStatus;
         use daedalus_core::{AppState, Command, DapRequest, DebugAction};
+        if !daedalus_core::edition::allows_any(&[C, Cpp, Go, Rust]) {
+            // gdb debugs native code only: other editions do not offer it.
+            assert!(daedalus_core::plugins::find("dap-gdb").is_none());
+            return;
+        }
         if find_adapter(AdapterKind::Gdb).is_none() {
             eprintln!("gdb with DAP not installed; skipping");
             return;

@@ -1,7 +1,7 @@
-# Build, test and package daedalusIDEA and its 15 editions on Linux, macOS and Windows.
+# Build, test and package Daedalus Web on Linux, macOS and Windows.
 # - Every run (manual or tag) uploads the packages as workflow artifacts.
 # - Pushing a tag like v0.2.0 also creates a GitHub release with them.
-# - Manual runs can limit the editions: Run workflow › editions = "rust,go" (default: all).
+# - Manual runs can pick other editions: Run workflow › editions = "rust,go" (default: web).
 # Optional secrets: MACOS_SIGN_IDENTITY / MACOS_CERT_P12 / MACOS_CERT_PASSWORD,
 # WINDOWS_SIGN_PFX_BASE64 / WINDOWS_SIGN_PASSWORD. Without them builds are unsigned.
 name: release
@@ -13,7 +13,7 @@ on:
     inputs:
       editions:
         description: 'Comma-separated slugs from packaging/editions.tsv ("default" = all-languages build), or "all"'
-        default: all
+        default: web
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
       - name: Pick editions
         id: pick
         env:
-          WANT: ${{ github.event.inputs.editions || 'all' }}
+          WANT: ${{ github.event.inputs.editions || 'web' }}
         run: |
           all=$(awk -F'\t' '!/^#/ && NF { print $2 }' packaging/editions.tsv)
           if [ "$WANT" = all ]; then list="default $all"; else list=$(echo "$WANT" | tr ',' ' '); fi

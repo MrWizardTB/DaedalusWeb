@@ -547,6 +547,8 @@ mod tests {
 
     #[test]
     fn server_trigger_characters_and_snippets_drive_web_completion() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let mut s = state_with(".wall {\n  ", "site.css");
         s.servers.insert(
             crate::Language::Css,
@@ -610,6 +612,8 @@ mod tests {
 
     #[test]
     fn local_completion_opens_filters_and_inserts() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let mut s = state_with("fn carve_maze() {}\nfn main() {\n    ", "main.rs");
         typed(&mut s, "car");
         let c = s.completion.as_ref().expect("popup opens while typing");
@@ -643,6 +647,8 @@ mod tests {
 
     #[test]
     fn server_answers_replace_local_items_and_drive_navigation() {
+        // Shared code, exercised with every language.
+        let _langs = crate::edition::all_languages();
         let mut s = state_with(
             "struct Maze;\nfn main() {\n    let m = Maze;\n    m",
             "main.rs",

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build and package daedalusIDEA (or one edition) for macOS. Run on a Mac (Xcode CLT).
+# Build and package daedalus (or one edition) for macOS. Run on a Mac (Xcode CLT).
 #   dist/<app>-<ver>-macos-universal.dmg   (Apple Silicon + Intel in one .app)
 #   dist/<app>-<ver>-macos-universal.zip   (the .app zipped, for direct download)
-# <app> = daedalusIDEA or daedalusIDEA-<slug>; the bundle is "<product name>.app".
+# <app> = daedalus or daedalus-<slug>; the bundle is "<product name>.app".
 # Signing (optional): MACOS_SIGN_IDENTITY="Developer ID Application: …"
 # Notarizing (optional, needs signing): MACOS_NOTARY_PROFILE=<notarytool keychain profile>
 # Usage: [EDITION=<slug>] scripts/package-macos [--no-build]
@@ -28,6 +28,9 @@ mkdir -p "$APPDIR/Contents/MacOS" "$APPDIR/Contents/Resources"
 lipo -create -output "$APPDIR/Contents/MacOS/$BIN" \
     "$ROOT/target/aarch64-apple-darwin/dist/$BIN" \
     "$ROOT/target/x86_64-apple-darwin/dist/$BIN"
+lipo -create -output "$APPDIR/Contents/MacOS/$BIN-ls" \
+    "$ROOT/target/aarch64-apple-darwin/dist/$BIN-ls" \
+    "$ROOT/target/x86_64-apple-darwin/dist/$BIN-ls"
 
 XML=1 render <"$ROOT/packaging/macos/Info.plist" >"$APPDIR/Contents/Info.plist"
 

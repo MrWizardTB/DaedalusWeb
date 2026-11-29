@@ -5,9 +5,9 @@ use daedalus_core::state::FilePromptKind;
 use daedalus_core::{AppState, Command, CommandBus};
 use egui::vec2;
 
-use crate::windows::modal;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
 pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
     if let Some(i) = state.vcs.pending_stash_drop {
@@ -125,7 +125,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
         let r = modal::show(
             ctx,
             ("file_prompt", p.kind as u8),
-            p.title(),
+            &p.title(),
             vec2(460.0, 214.0),
             |ui| {
                 modal::padded(ui, |ui| {

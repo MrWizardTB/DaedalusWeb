@@ -8,9 +8,9 @@ use daedalus_core::state::RunDialog;
 use daedalus_core::{AppState, Command, CommandBus, RunConfigAction, WindowId};
 use egui::{Align, Align2, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::windows::modal;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
 const LIST_W: f32 = 250.0;
 
@@ -143,7 +143,7 @@ fn list_column(ui: &mut Ui, d: &RunDialog, cmds: &mut Vec<Command>) {
                     theme::ui_font(12.0),
                     theme::TEXT_SECONDARY,
                 );
-                for k in RunKind::ALL {
+                for k in RunKind::offered() {
                     if ui.button(k.title()).clicked() {
                         cmds.push(Command::RunConfigs(RunConfigAction::Add(k)));
                         ui.close();
@@ -234,13 +234,12 @@ fn form(
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             widgets::field_label(ui, "Type");
-            let opts: Vec<(&str, bool)> = RunKind::ALL
-                .iter()
-                .map(|k| (k.title(), *k == cfg.kind))
-                .collect();
+            let kinds: Vec<RunKind> = RunKind::offered().collect();
+            let opts: Vec<(&str, bool)> =
+                kinds.iter().map(|k| (k.title(), *k == cfg.kind)).collect();
             if let Some(i) = widgets::dropdown(ui, "rc_kind", cfg.kind.title(), half - 24.0, &opts)
             {
-                let kind = RunKind::ALL[i];
+                let kind = kinds[i];
                 if cfg.command.trim() == cfg.kind.default_command() {
                     new.command = kind.default_command().into();
                 }

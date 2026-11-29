@@ -4,9 +4,9 @@
 use daedalus_core::{AppState, BrowsePurpose, Command, CommandBus, VcsAction};
 use egui::vec2;
 
-use crate::windows::modal;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+use crate::windows::modal;
 
 pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
     let Some(c) = &state.clone_dialog else {

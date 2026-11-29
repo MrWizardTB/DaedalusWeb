@@ -1,11 +1,13 @@
-# Build and package daedalusIDEA (or one edition) for Windows (x64). Run in PowerShell
+# Build and package daedalus (or one edition) for Windows (x64). Run in PowerShell
 # on Windows with the Rust MSVC toolchain (Visual Studio Build Tools).
 #   dist\<app>-<ver>-windows-x64.zip           portable: exe + icon + README
 #   dist\<app>-<ver>-windows-x64-setup.exe     installer, when Inno Setup (iscc) is installed
-# <app> = daedalusIDEA or daedalusIDEA-<slug> (packaging\editions.tsv).
+# <app> = daedalus or daedalus-<slug> (packaging\editions.tsv).
 # Signing (optional): $env:WINDOWS_SIGN_PFX = path to .pfx, $env:WINDOWS_SIGN_PASSWORD
 # Usage: .\scripts\package-windows.ps1 [-Edition <slug>] [-NoBuild]   ($env:EDITION works too)
 param([string]$Edition = $env:EDITION, [switch]$NoBuild)
+# This repo's edition unless another is asked for.
+if (-not $Edition) { $Edition = 'web' }
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -14,11 +16,11 @@ if ($Edition) {
         Where-Object { $_ -notmatch '^#' -and ($_ -split "`t")[1] -eq $Edition } | Select-Object -First 1
     if (-not $Row) { throw "unknown edition '$Edition' (see packaging\editions.tsv)" }
     $F = $Row -split "`t"
-    $App = "daedalusIDEA-$Edition"; $Product = $F[2]; $AppId = $F[3]; $Accent = $F[4]
+    $App = "daedalus-$Edition"; $Product = $F[2]; $AppId = $F[3]; $Accent = $F[4]
     $Bin = "daedalus-$Edition"; $Features = @('--no-default-features', '--features', "edition-$Edition")
-    $InstallerId = "daedalusIDEA-$Edition"
+    $InstallerId = "daedalus-$Edition"
 } else {
-    $App = 'daedalusIDEA'; $Product = 'daedalusIDEA'; $AppId = 'dev.daedalus.IDEA'
+    $App = 'daedalus'; $Product = 'Daedalus'; $AppId = 'dev.daedalus.IDEA'
     $Bin = 'daedalus'; $Features = @(); $InstallerId = ''
 }
 $Cargo = Get-Content (Join-Path $Root 'Cargo.toml') -Raw
@@ -61,7 +63,8 @@ $Name = "$App-$Version-windows-x64"
 $Stage = Join-Path ([System.IO.Path]::GetTempPath()) $Name
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $Stage | Out-Null
-Copy-Item $Exe, $Ico, (Join-Path $Root 'README.md') $Stage
+$Ls = Join-Path (Split-Path $Exe) 'daedalus-ls.exe'
+Copy-Item $Exe, $Ls, $Ico, (Join-Path $Root 'README.md') $Stage
 $Zip = Join-Path $Dist "$Name.zip"
 Remove-Item $Zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $Stage '*') -DestinationPath $Zip
@@ -75,8 +78,8 @@ if (-not $Iscc) {
     if (Test-Path $Default) { $Iscc = $Default }
 }
 if ($Iscc) {
-    $Iss = Join-Path $Root 'packaging\windows\daedalusIDEA.iss'
-    $Defs = @("/DAppVersion=$Version", "/DSourceExe=$Exe", "/DOutDir=$Dist", "/DAppName=$Product",
+    $Iss = Join-Path $Root 'packaging\windows\daedalus.iss'
+    $Defs = @("/DAppVersion=$Version", "/DSourceExe=$Exe", "/DSourceLs=$(Join-Path (Split-Path $Exe) 'daedalus-ls.exe')", "/DOutDir=$Dist", "/DAppName=$Product",
         "/DExeName=$Bin.exe", "/DIconFile=$Ico", "/DOutBase=$Name-setup", "/DAppUserModelId=$AppId")
     if ($InstallerId) { $Defs += "/DAppIdStr=$InstallerId" }
     & $Iscc /Q @Defs $Iss

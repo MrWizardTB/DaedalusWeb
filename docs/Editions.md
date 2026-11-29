@@ -1,26 +1,21 @@
 # Editions
 
-daedalusIDEA compiles into 15 separate IDEs from one workspace. Each has its own binary, name, app ID, accent colour and icon, and keeps its data apart, so all of them can be installed and run side by side. Architecture: [[Architecture]] · packaging: [[Packaging]].
+daedalusIDEA compiles into 10 separate IDEs from one workspace. Each has its own binary, name, app ID, accent colour and icon, and keeps its data apart, so all of them can be installed and run side by side. Architecture: [[Architecture]] · packaging: [[Packaging]].
 
 | Slug | Product | Languages offered | Extra tool windows |
 |---|---|---|---|
 | web | Daedalus Web | HTML, CSS, SCSS, Less, JS, TS, Vue, Svelte, JSON | — |
 | java | Daedalus Java | Java, Kotlin, Groovy, XML | Gradle, Maven |
 | cs | Daedalus C# | C#, F#, XML, JSON | — |
-| c | Daedalus C | C, Shell | — |
-| cpp | Daedalus C++ | C++, C, Shell | — |
-| asm | Daedalus Assembly | C, Shell (asm runs via Run Current File) | — |
+| cpp | Daedalus C/C++ & Assembly | C++, C, Shell, asm (Run Current File) | — |
 | rust | Daedalus Rust | Rust, TOML | — |
 | python | Daedalus Python | Python, TOML | — |
-| ruby | Daedalus Ruby | Ruby, YAML | — |
-| lua | Daedalus Lua | Lua, Luau, Fennel | — |
+| scripting | Daedalus Scripting | Ruby, Lua, Luau, Fennel, YAML | — |
 | go | Daedalus Go | Go | — |
-| embedded | Daedalus Systems & Embedded | Zig, Odin, Nim, V, C | — |
-| functional | Daedalus Functional | Haskell, OCaml, Elixir, Clojure, Erlang, Gleam | — |
 | mobile | Daedalus Mobile & Apple | Swift, Dart | — |
 | devops | Daedalus DevOps & Data | Shell, Dockerfile, YAML, Terraform, JSON, TOML | Database |
 
-Markdown is in every edition. **Settings › Editor › Show all languages** lifts the language filter.
+Markdown is in every edition. The list is a hard boundary: a file in another edition's language opens as plain text, and no grammar, language server, debugger, runner, template or plugin of another edition is offered or compiled in.
 
 ## Source of truth
 `packaging/editions.tsv`: one row per edition (id, slug, product, app ID, accent, languages, tool windows, summary).
@@ -32,7 +27,7 @@ Markdown is in every edition. **Settings › Editor › Show all languages** lif
 ```
 cargo build -p daedalus-app --no-default-features --features edition-rust   # one edition (dev)
 scripts/build-editions rust go                           # dist builds -> target/dist/daedalus-<slug>
-scripts/build-editions --package                         # all 15, packaged for Linux
+scripts/build-editions --package                         # all 10, packaged for Linux
 EDITION=rust scripts/package-linux                       # one package (macOS / Windows: same EDITION / -Edition)
 ```
 No feature = the all-languages **daedalusIDEA** build (folders unchanged from before editions). Two features = `compile_error!`.
@@ -55,7 +50,7 @@ Tool homes are only moved when the edition has its own copy, so a system-wide JD
 Installers: Linux packages `daedalusidea-<slug>` with command `daedalus-<slug>` and desktop ID `dev.daedalus.IDEA.<Name>`; macOS `<Product>.app` with its own bundle ID; Windows its own Inno Setup AppId, install folder and AppUserModelID on its shortcuts.
 
 ## Tests
-- `cargo test --test edition_isolation` (8 tests): folders of all 15 editions and the default build never overlap; child environments stay inside their own vault and share no value; tool homes move only when vaulted; three editions saving into one monorepo at once never overwrite each other; two editions saving settings at once stay apart; two editions' real child processes see only their own vault.
+- `cargo test --test edition_isolation` (8 tests): folders of all 10 editions and the default build never overlap; child environments stay inside their own vault and share no value; tool homes move only when vaulted; three editions saving into one monorepo at once never overwrite each other; two editions saving settings at once stay apart; two editions' real child processes see only their own vault.
 - `cargo test -p daedalus-core --features edition-<slug>` runs the core suite inside an edition (tests of all-languages behaviour are skipped there).
 
 ## Not done yet (Phase 3)

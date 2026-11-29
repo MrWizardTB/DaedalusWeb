@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared by package-linux and package-macos: version, paths, edition, cargo runner.
 # EDITION=<slug> (a row of packaging/editions.tsv) packages that edition;
-# unset = the all-languages daedalusIDEA build.
+# unset = the all-languages daedalus build.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Single source of truth: [workspace.package] version in Cargo.toml.
@@ -15,19 +15,19 @@ if [[ -n "$EDITION" ]]; then
         "$ROOT/packaging/editions.tsv")"
     [[ -n "$row" ]] || { echo "unknown EDITION '$EDITION' (see packaging/editions.tsv)" >&2; exit 1; }
     IFS='|' read -r SLUG PRODUCT APP_ID ACCENT SUMMARY <<<"$row"
-    APP="daedalusIDEA-$SLUG"        # file names
+    APP="daedalus-$SLUG"        # file names
     BIN="daedalus-$SLUG"            # installed command
-    PKG="daedalusidea-$SLUG"        # .deb package name
+    PKG="daedalus-$SLUG"        # .deb package name
     FEATURES=(--no-default-features --features "edition-$SLUG")
 else
     SLUG=""
-    PRODUCT=daedalusIDEA
+    PRODUCT=Daedalus
     APP_ID=dev.daedalus.IDEA
     ACCENT="#E0A458"
-    SUMMARY="Build your way out of any labyrinth"
-    APP=daedalusIDEA
+    SUMMARY="An IDE for every language, with nothing to download"
+    APP=daedalus
     BIN=daedalus
-    PKG=daedalusidea
+    PKG=daedalus
     FEATURES=()
 fi
 export SLUG PRODUCT APP_ID ACCENT SUMMARY APP BIN PKG VERSION
@@ -43,7 +43,11 @@ cargo_build() {
     fi
     local dir="$ROOT/target"
     [[ "${1:-}" == --target ]] && dir="$dir/$2"
-    if [[ "$BIN" != daedalus ]]; then cp "$dir/dist/daedalus" "$dir/dist/$BIN"; fi
+    if [[ "$BIN" != daedalus ]]; then
+        cp "$dir/dist/daedalus" "$dir/dist/$BIN"
+        # Bundled language server, named after the edition's binary.
+        cp "$dir/dist/daedalus-ls" "$dir/dist/$BIN-ls"
+    fi
 }
 
 # Fill @NAME@ @APP_ID@ @BIN@ @VERSION@ @SUMMARY@ @SLUG@ in a template (stdin -> stdout).
