@@ -21,7 +21,7 @@ No need to build from source: get an installer from
 | Debian / Ubuntu | `daedalus-web_<version>_amd64.deb`, then `sudo apt install ./daedalus-web_*.deb` |
 | Other Linux | `daedalus-web-<version>-linux-x86_64.tar.gz`, unpack and run `./install.sh` |
 
-- **v2** (2.0.0, new brand): [latest release](https://github.com/MrWizardTB/DaedalusWeb/releases/latest), branch `v2`.
+- **v2** (2.0.1, new brand): [latest release](https://github.com/MrWizardTB/DaedalusWeb/releases/latest), branch `v2`.
 - **v1** (0.1.0, the original look): [release v0.1.0](https://github.com/MrWizardTB/DaedalusWeb/releases/tag/v0.1.0), branch `v1`.
 
 Builds are unsigned: on Windows choose *More info › Run anyway*; on macOS
