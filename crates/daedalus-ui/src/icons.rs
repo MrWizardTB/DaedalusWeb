@@ -288,25 +288,27 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     };
     match icon {
         Icon::Logo => {
-            let c2 = Canvas {
-                stroke: Stroke::new(1.4 * scale, color),
+            // v2 mark: a labyrinth D (brand/mark.svg, 1024 grid / 42.67).
+            // One path: outer stem, outer bowl, back along the floor, the
+            // inner stem and bowl; the dot is the labyrinth's centre.
+            let arc = |pts: &mut Vec<(f32, f32)>, r: f32| {
+                for i in 0..=16 {
+                    let a = std::f32::consts::PI * (i as f32 / 16.0 - 0.5);
+                    pts.push((12.0 + r * a.cos(), 12.0 + r * a.sin()));
+                }
+            };
+            let mut pts = vec![(5.44, 18.56), (5.44, 5.44)];
+            arc(&mut pts, 6.56);
+            pts.extend([(8.63, 18.56), (8.63, 8.63)]);
+            arc(&mut pts, 3.37);
+            pts.push((10.83, 15.38));
+            let centre = c.p(12.0, 12.0);
+            Canvas {
+                stroke: Stroke::new(1.5 * scale, color),
                 ..c
-            };
-            c2.rect(2.0, 2.0, 20.0, 20.0, 4.0);
-            let c3 = Canvas {
-                stroke: Stroke::new(1.8 * scale, color),
-                ..c2
-            };
-            c3.line(&[(6.0, 17.0), (6.0, 7.0), (14.0, 7.0)]);
-            c3.quad((14.0, 7.0), (18.0, 7.0), (18.0, 11.0));
-            c3.quad((18.0, 11.0), (18.0, 15.0), (14.0, 15.0));
-            c3.line(&[(14.0, 15.0), (10.0, 15.0), (10.0, 11.0)]);
-            let faint = Canvas {
-                stroke: Stroke::new(1.0 * scale, color.gamma_multiply(0.5)),
-                ..c3
-            };
-            faint.line(&[(4.0, 4.0), (9.0, 9.0)]);
-            faint.line(&[(20.0, 4.0), (15.0, 9.0)]);
+            }
+            .line(&pts);
+            painter.circle_filled(centre, 0.95 * scale, color);
         }
         Icon::Stop => c.filled(&[(7.0, 7.0), (17.0, 7.0), (17.0, 17.0), (7.0, 17.0)]),
         Icon::ChevronRight => c.line(&[(10.0, 7.0), (15.0, 12.0), (10.0, 17.0)]),
@@ -441,16 +443,6 @@ impl Canvas<'_> {
             self.color,
             Stroke::NONE,
         ));
-    }
-
-    fn quad(&self, a: (f32, f32), c: (f32, f32), b: (f32, f32)) {
-        self.painter
-            .add(egui::epaint::QuadraticBezierShape::from_points_stroke(
-                [self.p(a.0, a.1), self.p(c.0, c.1), self.p(b.0, b.1)],
-                false,
-                Color32::TRANSPARENT,
-                self.stroke,
-            ));
     }
 
     fn rect(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) {

@@ -1,5 +1,7 @@
 # Daedalus Web
 
+![Daedalus Web](brand/banner.png)
+
 > Standalone Daedalus Web repo (edition `web`).
 > `cargo build` builds this edition by default; edition-specific code lives here.
 
@@ -271,3 +273,9 @@ Inter and JetBrains Mono are bundled under `crates/daedalus-ui/assets/fonts`
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
 your option. Bundled fonts keep their own SIL Open Font License.
+
+## Brand (v2)
+
+Version 2 has its own identity: the labyrinth-D mark, the edition's
+two-tone image and palette. Icons, logos, the banner and the guidelines are
+in [brand/](brand/README.md).

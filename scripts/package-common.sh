@@ -62,11 +62,14 @@ render() {
     '
 }
 
-# Icon set for this edition (daedalus.svg, daedalus-<n>.png, daedalus.ico) in
-# its accent, written under $1; the committed default set otherwise or when
-# Pillow is missing. Prints the folder.
+# Icon set for this edition (daedalus.svg, daedalus-<n>.png, daedalus.ico).
+# The repo's own edition uses its committed v2 brand icons (packaging/icons,
+# see brand/); another edition gets the generic logo in its accent, written
+# under $1, or the committed set when Pillow is missing. Prints the folder.
 icon_dir() {
-    if [[ -z "$SLUG" ]]; then echo "$ROOT/packaging/icons"; return; fi
+    if [[ -z "$SLUG" || "$SLUG" == "$(cat "$ROOT/packaging/icons/EDITION" 2>/dev/null)" ]]; then
+        echo "$ROOT/packaging/icons"; return
+    fi
     if python3 -I "$ROOT/scripts/make-icons.py" "$ACCENT" "$1/icons" "$SLUG" >/dev/null 2>&1; then
         echo "$1/icons"
     else

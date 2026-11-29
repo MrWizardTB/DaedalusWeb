@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Untitled-1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M200 824 L200 200 L512 200 C684.313 200 824 339.687 824 512 C824 684.313 684.313 824 512 824 L351.543 824 L351.543 351.543 L512 351.543 C600.618 351.543 672.457 423.382 672.457 512 C672.457 600.618 600.618 672.457 512 672.457 L456.286 672.457" fill="none" stroke="#1e1f22" stroke-width="71.314" stroke-miterlimit="10"/>
+    <circle cx="512" cy="512" r="40" fill="#1e1f22"/>
+  </g>
+</svg>

@@ -32,6 +32,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             vec2(LEFT_W.min(full.width() * 0.4), full.height()),
         );
         let right = Rect::from_min_max(pos2(left.right() + 1.0, full.top()), full.max);
+        paint_hero(ui, right);
         ui.painter().rect_filled(left, 0.0, theme::BG_BAR);
         ui.painter().vline(
             left.right() + 0.5,
@@ -53,6 +54,45 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         right_column(&mut rui, state, bus);
     });
 }
+
+/// The edition's brand image (brand/hero.png, a 16-colour duotone), drawn
+/// dimmed behind the recent projects so it reads as texture, not content.
+fn paint_hero(ui: &Ui, rect: Rect) {
+    const HERO: &[u8] = include_bytes!("../../../assets/brand/hero.png");
+    let id = egui::Id::unique("daedalus_welcome_hero");
+    // Decoded once; `None` is cached too, so a bad image costs one try.
+    let cached = ui
+        .ctx()
+        .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id));
+    let tex = cached.unwrap_or_else(|| {
+        let tex = resvg::tiny_skia::Pixmap::decode_png(HERO).ok().map(|px| {
+            let img = egui::ColorImage::from_rgba_premultiplied(
+                [px.width() as usize, px.height() as usize],
+                px.data(),
+            );
+            ui.ctx()
+                .load_texture("welcome-hero", img, Default::default())
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(id, tex.clone()));
+        tex
+    });
+    let Some(tex) = tex else { return };
+    // Cover: fill the rect, cropping the image's overflow evenly.
+    let [w, h] = tex.size().map(|v| v as f32);
+    let (rw, rh) = (rect.width() / w, rect.height() / h);
+    let uv = if rw > rh {
+        let v = rh / rw;
+        Rect::from_min_max(pos2(0.0, (1.0 - v) / 2.0), pos2(1.0, (1.0 + v) / 2.0))
+    } else {
+        let u = rw / rh;
+        Rect::from_min_max(pos2((1.0 - u) / 2.0, 0.0), pos2((1.0 + u) / 2.0, 1.0))
+    };
+    ui.painter()
+        .image(tex.id(), rect, uv, Color32::from_gray(HERO_DIM));
+}
+
+/// Brightness the hero image is drawn at (0–255).
+const HERO_DIM: u8 = 72;
 
 fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let area = ui.max_rect();
