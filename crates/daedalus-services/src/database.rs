@@ -1,6 +1,7 @@
-//! SQLite databases for the Database tool window (rusqlite, SQLite compiled
-//! in): finding database files in the project, reading the schema, and
-//! running SQL with a row limit.
+//! Databases for the Database tool window: SQLite files in the project
+//! (rusqlite, SQLite compiled in) and MySQL / MariaDB servers (through
+//! their command-line client, see [`crate::mysql`]): finding them, reading
+//! the schema, and running SQL with a row limit.
 
 use std::path::{Path, PathBuf};
 #[cfg(feature = "database")]
@@ -33,7 +34,8 @@ pub struct Table {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Schema {
     pub tables: Vec<Table>,
-    pub sqlite_version: String,
+    /// Engine and version, e.g. `SQLite 3.46.0`, `MySQL 8.4.2`.
+    pub version: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,6 +48,64 @@ pub struct QueryResult {
     pub affected: Option<usize>,
     pub statements: usize,
     pub elapsed_ms: u128,
+}
+
+/// A database the Database window can open.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DbTarget {
+    Sqlite(PathBuf),
+    MySql(crate::mysql::MySqlConn),
+}
+
+impl DbTarget {
+    /// Short name for the picker: the file relative to `root`, or
+    /// `user@host:port/db`.
+    pub fn label(&self, root: &Path) -> String {
+        match self {
+            Self::Sqlite(p) => p.strip_prefix(root).unwrap_or(p).display().to_string(),
+            Self::MySql(c) => c.label(),
+        }
+    }
+
+    /// `SELECT * FROM <table> LIMIT 100;`, quoted for this engine.
+    pub fn select_all(&self, table: &str) -> String {
+        match self {
+            Self::Sqlite(_) => format!(
+                "SELECT * FROM \"{}\" LIMIT 100;",
+                table.replace('"', "\"\"")
+            ),
+            Self::MySql(_) => crate::mysql::select_all(table),
+        }
+    }
+}
+
+/// SQLite files under `root`, then the `.env` connection and `saved` ones.
+pub fn targets(root: &Path, saved: &[crate::mysql::MySqlConn]) -> Vec<DbTarget> {
+    let mut out: Vec<DbTarget> = find(root).into_iter().map(DbTarget::Sqlite).collect();
+    let env = crate::mysql::from_env(root);
+    if let Some(c) = &env {
+        out.push(DbTarget::MySql(c.clone()));
+    }
+    for c in saved {
+        if !env.as_ref().is_some_and(|e| e.same_place(c)) {
+            out.push(DbTarget::MySql(c.clone()));
+        }
+    }
+    out
+}
+
+pub fn schema(target: &DbTarget) -> Result<Schema, String> {
+    match target {
+        DbTarget::Sqlite(p) => sqlite_schema(p),
+        DbTarget::MySql(c) => crate::mysql::schema(c),
+    }
+}
+
+pub fn run(target: &DbTarget, sql: &str) -> Result<QueryResult, String> {
+    match target {
+        DbTarget::Sqlite(p) => sqlite_run(p, sql),
+        DbTarget::MySql(c) => crate::mysql::run(c, sql),
+    }
 }
 
 /// Whether `path` starts with the SQLite file header.
@@ -108,7 +168,7 @@ fn quote_ident(s: &str) -> String {
 }
 
 #[cfg(feature = "database")]
-pub fn schema(path: &Path) -> Result<Schema, String> {
+pub fn sqlite_schema(path: &Path) -> Result<Schema, String> {
     let conn = open(path)?;
     let version: String = conn
         .query_row("select sqlite_version()", [], |r| r.get(0))
@@ -165,7 +225,7 @@ pub fn schema(path: &Path) -> Result<Schema, String> {
     }
     Ok(Schema {
         tables,
-        sqlite_version: version,
+        version: format!("SQLite {version}"),
     })
 }
 
@@ -230,7 +290,7 @@ fn cell(v: ValueRef<'_>) -> String {
 
 /// Run every statement; the last one that returns rows fills the grid.
 #[cfg(feature = "database")]
-pub fn run(path: &Path, sql: &str) -> Result<QueryResult, String> {
+pub fn sqlite_run(path: &Path, sql: &str) -> Result<QueryResult, String> {
     let conn = open(path)?;
     let started = Instant::now();
     let statements = split_statements(sql);
@@ -285,12 +345,12 @@ pub fn run(path: &Path, sql: &str) -> Result<QueryResult, String> {
 
 /// Editions without the Database window leave SQLite out of the binary.
 #[cfg(not(feature = "database"))]
-pub fn schema(_path: &Path) -> Result<Schema, String> {
+pub fn sqlite_schema(_path: &Path) -> Result<Schema, String> {
     Err(NOT_BUILT.into())
 }
 
 #[cfg(not(feature = "database"))]
-pub fn run(_path: &Path, _sql: &str) -> Result<QueryResult, String> {
+pub fn sqlite_run(_path: &Path, _sql: &str) -> Result<QueryResult, String> {
     Err(NOT_BUILT.into())
 }
 
@@ -327,7 +387,7 @@ mod tests {
             "only real SQLite files"
         );
 
-        let s = schema(&db).unwrap();
+        let s = sqlite_schema(&db).unwrap();
         let names: Vec<&str> = s.tables.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["long_runs", "mazes", "runs"]);
         let mazes = &s.tables[1];
@@ -343,7 +403,7 @@ mod tests {
         assert_eq!(s.tables[2].rows, Some(3));
         assert!(s.tables[0].view && s.tables[0].rows.is_none());
 
-        let r = run(
+        let r = sqlite_run(
             &db,
             "SELECT id, seed, steps, duration FROM runs WHERE steps > 100 ORDER BY steps DESC;",
         )
@@ -355,12 +415,12 @@ mod tests {
         );
         assert_eq!(r.affected, None);
 
-        let r = run(&db, "insert into mazes (width, height, seed) values (64, 48, 42); -- a comment; here\n update runs set steps = steps + 1 where seed = 'x;y'; select count(*) as n from mazes").unwrap();
+        let r = sqlite_run(&db, "insert into mazes (width, height, seed) values (64, 48, 42); -- a comment; here\n update runs set steps = steps + 1 where seed = 'x;y'; select count(*) as n from mazes").unwrap();
         assert_eq!(r.statements, 3);
         assert_eq!(r.affected, Some(1));
         assert_eq!(r.rows, [["1"]]);
 
-        let e = run(&db, "select * from nowhere").unwrap_err();
+        let e = sqlite_run(&db, "select * from nowhere").unwrap_err();
         assert!(e.contains("no such table"), "{e}");
         assert_eq!(
             split_statements("select ';'; select 2;"),

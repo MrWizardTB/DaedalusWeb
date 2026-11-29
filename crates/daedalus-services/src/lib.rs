@@ -9,6 +9,7 @@ pub mod dap;
 pub mod database;
 pub mod ls_server;
 pub mod lsp;
+pub mod mysql;
 pub mod new_project;
 pub mod run;
 pub mod server_registry;

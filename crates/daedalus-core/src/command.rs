@@ -276,7 +276,14 @@ pub enum MavenAction {
 /// Database tool window actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DbAction {
-    Select(PathBuf),
+    Select(crate::database::DbTarget),
+    /// Show or hide the New MySQL connection form.
+    ToggleMySqlForm,
+    SetMySqlForm(crate::mysql::MySqlConn),
+    /// Add the form's connection, save it (without password) and open it.
+    AddMySql,
+    /// Forget a saved MySQL connection.
+    RemoveMySql(crate::mysql::MySqlConn),
     Refresh,
     ToggleTable(String),
     SetSql(String),
@@ -656,18 +663,18 @@ pub enum Command {
     GradleLoadTasks(Launch),
     GradleTasksLoaded(Result<String, String>),
     /// Read a database's schema (effect for the app layer).
-    DbLoad(PathBuf),
+    DbLoad(crate::database::DbTarget),
     DbLoaded {
-        path: PathBuf,
+        target: crate::database::DbTarget,
         schema: Box<Result<crate::database::Schema, String>>,
     },
     /// Run SQL on a background thread (effect for the app layer).
     DbRun {
-        path: PathBuf,
+        target: crate::database::DbTarget,
         sql: String,
     },
     DbRan {
-        path: PathBuf,
+        target: crate::database::DbTarget,
         result: Box<Result<crate::database::QueryResult, String>>,
     },
     // Code insight

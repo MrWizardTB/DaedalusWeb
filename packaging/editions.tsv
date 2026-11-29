@@ -8,4 +8,5 @@
 7	scripting	Daedalus Scripting	dev.daedalus.IDEA.Scripting	#F2555A	Ruby,Lua,Luau,Fennel,YAML,Markdown		Ruby, ERB, Lua, Luau, Fennel
 8	go	Daedalus Go	dev.daedalus.IDEA.Go	#3FC5E8	Go,Markdown		Go
 9	mobile	Daedalus Mobile & Apple	dev.daedalus.IDEA.Mobile	#FF7A59	Swift,Dart,Markdown		Swift, Dart, Flutter
-10	devops	Daedalus DevOps & Data	dev.daedalus.IDEA.DevOps	#3FB950	Shell Script,Dockerfile,YAML,Terraform,JSON,TOML,Markdown	database	SQL, Shell, Dockerfile, YAML, Terraform
+10	devops	Daedalus DevOps & Data	dev.daedalus.IDEA.DevOps	#3FB950	Shell Script,Dockerfile,YAML,Terraform,JSON,TOML,SQL,Markdown	database	SQL, Shell, Dockerfile, YAML, Terraform
+11	php	Daedalus PHP	dev.daedalus.IDEA.PHP	#8892BF	PHP,SQL,HTML,CSS,SCSS,Less,JavaScript,TypeScript,JSON,Markdown	database	PHP 8, Laravel/Slim/Symfony, HTML/CSS/JS, MySQL & SQL

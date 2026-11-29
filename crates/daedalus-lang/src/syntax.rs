@@ -87,13 +87,18 @@ fn build(language: tree_sitter::Language, sources: &[&str]) -> LangConfig {
 }
 
 fn config(lang: Language) -> Option<&'static LangConfig> {
-    // One lazily built config per language, indexed like `Language::ALL`.
+    // One lazily built config per language, indexed like `Language::ALL`;
+    // PHP, the one server-only language with a grammar, has its own.
     static CONFIGS: [OnceLock<Option<LangConfig>>; Language::ALL.len()] =
         [const { OnceLock::new() }; Language::ALL.len()];
+    static PHP: OnceLock<Option<LangConfig>> = OnceLock::new();
     // No grammar outside the edition, injections included (a ```cpp block
     // in a Java project's README stays plain).
     if !crate::edition::allows(lang) {
         return None;
+    }
+    if is_php(lang) {
+        return PHP.get_or_init(|| make_config(lang)).as_ref();
     }
     let slot = Language::ALL.iter().position(|l| *l == lang)?;
     CONFIGS[slot].get_or_init(|| make_config(lang)).as_ref()
@@ -119,7 +124,8 @@ pub fn has_grammar(lang: Language) -> bool {
         Markdown => cfg!(feature = "grammar-md"),
         Html | Vue | Svelte => cfg!(feature = "grammar-html"),
         Css | Scss | Less => cfg!(feature = "grammar-css"),
-        PlainText | Extra(_) => false,
+        Extra(_) => is_php(lang) && cfg!(feature = "grammar-php"),
+        PlainText => false,
     }
 }
 
@@ -227,15 +233,27 @@ fn make_config(lang: Language) -> Option<LangConfig> {
                 tree_sitter_css::HIGHLIGHTS_QUERY,
             ],
         ),
+        // PHP with its HTML template text (`?>…<?php`), see `hosts_injections`.
+        #[cfg(feature = "grammar-php")]
+        Language::Extra(_) if is_php(lang) => build(
+            tree_sitter_php::LANGUAGE_PHP.into(),
+            &[tree_sitter_php::HIGHLIGHTS_QUERY],
+        ),
         // A grammar not compiled into this edition is plain text.
         #[allow(unreachable_patterns)]
         _ => return None,
     })
 }
 
-/// Whether `lang` is HTML-like, with embedded scripts and styles.
+/// Whether `lang` is PHP (a server-only language with a bundled grammar).
+pub fn is_php(lang: Language) -> bool {
+    lang.extra().is_some_and(|e| e.id == "php")
+}
+
+/// Whether `lang` embeds other languages: HTML-like files their scripts and
+/// styles, PHP its HTML template text.
 fn hosts_injections(lang: Language) -> bool {
-    matches!(lang, Language::Html | Language::Vue | Language::Svelte)
+    matches!(lang, Language::Html | Language::Vue | Language::Svelte) || is_php(lang)
 }
 
 /// Language of a `<script>` / `<style>` block, from its `lang` / `type`
@@ -376,6 +394,26 @@ impl Syntax {
                 .to_string()
         };
         let mut groups: Vec<(Language, Vec<tree_sitter::Range>)> = Vec::new();
+        if is_php(self.language) {
+            let mut html = Vec::new();
+            let mut stack = vec![tree.root_node()];
+            while let Some(node) = stack.pop() {
+                if node.kind() == "text" {
+                    html.push(node.range());
+                    continue;
+                }
+                for i in (0..node.child_count()).rev() {
+                    if let Some(c) = node.child(i) {
+                        stack.push(c);
+                    }
+                }
+            }
+            if !html.is_empty() {
+                html.sort_by_key(|r| r.start_byte);
+                groups.push((Language::Html, html));
+            }
+            return groups;
+        }
         let mut cursor = tree.walk();
         let mut stack = vec![tree.root_node()];
         while let Some(node) = stack.pop() {
@@ -606,6 +644,27 @@ mod tests {
             assert_eq!(config(lang).is_some(), has_grammar(lang), "{lang:?}");
         }
         assert!(config(Language::PlainText).is_none());
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(feature = "grammar-php"),
+        ignore = "needs grammars not in this edition: php"
+    )]
+    fn php_highlights_code_and_its_html() {
+        let php = Language::named("PHP").unwrap();
+        let src =
+            "<p class=\"x\"><?php echo $name; ?></p>\n<?php\nfunction f(): int { return 42; }\n";
+        let runs = kinds_of(php, src, 2);
+        assert_eq!(kind_of(&runs, "function"), Highlight::Keyword);
+        assert_eq!(kind_of(&runs, "42"), Highlight::Number);
+        let runs = kinds_of(php, src, 0);
+        assert_eq!(kind_of(&runs, "echo"), Highlight::Keyword);
+        assert_ne!(
+            kind_of(&runs, "class"),
+            Highlight::Plain,
+            "HTML from the injection"
+        );
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub struct Config {
     pub lsp: LspConfig,
     pub file_templates: crate::file_templates::FileTemplatesConfig,
     pub new_project: NewProjectConfig,
+    pub database: DatabaseConfig,
     pub recent_projects: Vec<RecentProject>,
 }
 
@@ -149,6 +150,14 @@ impl LspConfig {
             .get(lang.server_family().display_name())
             .map(String::as_str)
     }
+}
+
+/// Database window: MySQL / MariaDB connections added by hand (passwords
+/// are never saved).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    pub mysql: Vec<crate::mysql::MySqlConn>,
 }
 
 /// File › New Project choices remembered for next time.

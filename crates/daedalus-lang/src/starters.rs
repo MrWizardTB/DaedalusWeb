@@ -602,6 +602,363 @@ document.querySelector("#wave").addEventListener("click", () => {
         main: "index.php",
     },
     Starter {
+        title: "PHP Web App + MySQL",
+        subtitle: "PHP 8 · PDO · MySQL / MariaDB · built-in server",
+        language: "PHP",
+        build: "Composer",
+        default_name: "php-web",
+        files: &[
+            (
+                "composer.json",
+                r##"{
+    "name": "daedalus/{{kebab}}",
+    "type": "project",
+    "require": {
+        "php": ">=8.1",
+        "ext-pdo": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "scripts": {
+        "serve": "php -S localhost:8000 -t public"
+    }
+}
+"##,
+            ),
+            (
+                ".env",
+                "# Read by src/Env.php and by the Database window (DB_* keys).\nDB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE={{snake}}\nDB_USERNAME=app\nDB_PASSWORD=app\n",
+            ),
+            (
+                ".env.example",
+                "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE={{snake}}\nDB_USERNAME=app\nDB_PASSWORD=\n",
+            ),
+            (
+                "docker-compose.yml",
+                "# A local MySQL for this project: docker compose up -d\nservices:\n  mysql:\n    image: mysql:8.4\n    environment:\n      MYSQL_DATABASE: {{snake}}\n      MYSQL_USER: app\n      MYSQL_PASSWORD: app\n      MYSQL_ROOT_PASSWORD: root\n    ports:\n      - \"3306:3306\"\n    volumes:\n      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro\n",
+            ),
+            (
+                "database/schema.sql",
+                "-- Run it in the Database window (+ MySQL, or the .env connection).\nCREATE TABLE IF NOT EXISTS notes (\n    id INT AUTO_INCREMENT PRIMARY KEY,\n    title VARCHAR(200) NOT NULL,\n    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\nINSERT INTO notes (title) VALUES ('Hello from {{name}}');\n",
+            ),
+            (
+                "src/Env.php",
+                r##"<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+/** Loads KEY=VALUE lines from .env into an array (no overwriting of real env vars). */
+final class Env
+{
+    /** @return array<string, string> */
+    public static function load(string $file): array
+    {
+        $vars = [];
+        if (!is_file($file)) {
+            return $vars;
+        }
+        foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
+                continue;
+            }
+            [$key, $value] = array_map('trim', explode('=', $line, 2));
+            $vars[$key] = getenv($key) !== false ? (string) getenv($key) : trim($value, "\"'");
+        }
+        return $vars;
+    }
+}
+"##,
+            ),
+            (
+                "src/Database.php",
+                r##"<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use PDO;
+
+final class Database
+{
+    /** @param array<string, string> $env */
+    public static function connect(array $env): PDO
+    {
+        $dsn = sprintf(
+            'mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
+            $env['DB_HOST'] ?? '127.0.0.1',
+            $env['DB_PORT'] ?? '3306',
+            $env['DB_DATABASE'] ?? '',
+        );
+        return new PDO($dsn, $env['DB_USERNAME'] ?? 'root', $env['DB_PASSWORD'] ?? '', [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+    }
+}
+"##,
+            ),
+            (
+                "src/NoteRepository.php",
+                r##"<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use PDO;
+
+final class NoteRepository
+{
+    public function __construct(private PDO $db)
+    {
+    }
+
+    /** @return list<array{id: int, title: string, created_at: string}> */
+    public function latest(int $limit = 20): array
+    {
+        $stmt = $this->db->prepare('SELECT id, title, created_at FROM notes ORDER BY id DESC LIMIT :limit');
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll();
+    }
+
+    public function add(string $title): void
+    {
+        $this->db->prepare('INSERT INTO notes (title) VALUES (?)')->execute([$title]);
+    }
+}
+"##,
+            ),
+            (
+                "public/index.php",
+                r##"<?php
+
+declare(strict_types=1);
+
+spl_autoload_register(function (string $class): void {
+    $file = __DIR__ . '/../src/' . str_replace(['App\\', '\\'], ['', '/'], $class) . '.php';
+    if (is_file($file)) {
+        require $file;
+    }
+});
+
+use App\Database;
+use App\Env;
+use App\NoteRepository;
+
+$error = null;
+$notes = [];
+try {
+    $repo = new NoteRepository(Database::connect(Env::load(__DIR__ . '/../.env')));
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($_POST['title'] ?? '') !== '') {
+        $repo->add(trim($_POST['title']));
+        header('Location: /');
+        exit;
+    }
+    $notes = $repo->latest();
+} catch (PDOException $e) {
+    $error = $e->getMessage();
+}
+
+function e(string $s): string
+{
+    return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+}
+?>
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>{{name}}</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <h1>{{name}}</h1>
+    <?php if ($error !== null): ?>
+        <p class="error">Database: <?= e($error) ?><br>Start MySQL (docker compose up -d) and check .env.</p>
+    <?php endif; ?>
+    <form method="post">
+        <input name="title" placeholder="New note" required>
+        <button>Add</button>
+    </form>
+    <ul>
+        <?php foreach ($notes as $note): ?>
+            <li><?= e($note['title']) ?> <small><?= e($note['created_at']) ?></small></li>
+        <?php endforeach; ?>
+    </ul>
+</body>
+</html>
+"##,
+            ),
+            (
+                "public/style.css",
+                "body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }\n.error { color: #b42318; }\nsmall { color: #667085; }\n",
+            ),
+        ],
+        tests: &[(
+            "tests/EnvTest.php",
+            r##"<?php
+
+declare(strict_types=1);
+
+use App\Env;
+use PHPUnit\Framework\TestCase;
+
+final class EnvTest extends TestCase
+{
+    public function testReadsQuotedValuesAndSkipsComments(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'env');
+        file_put_contents($file, "# c\nDB_HOST=\"db\"\nDB_PORT=3307\n");
+        $env = Env::load($file);
+        self::assertSame('db', $env['DB_HOST']);
+        self::assertSame('3307', $env['DB_PORT']);
+        unlink($file);
+    }
+}
+"##,
+        )],
+        run: Some("php -S localhost:8000 -t public"),
+        test_run: Some("vendor/bin/phpunit tests"),
+        gitignore: "vendor/\n.env\n",
+        main: "public/index.php",
+    },
+    Starter {
+        title: "Slim REST API",
+        subtitle: "PHP 8 · Slim 4 · Composer",
+        language: "PHP",
+        build: "Composer",
+        default_name: "slim-api",
+        files: &[
+            (
+                "composer.json",
+                r##"{
+    "name": "daedalus/{{kebab}}",
+    "type": "project",
+    "require": {
+        "php": ">=8.1",
+        "slim/slim": "^4.14",
+        "slim/psr7": "^1.7"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "scripts": {
+        "serve": "php -S localhost:8080 -t public"
+    }
+}
+"##,
+            ),
+            (
+                "src/Greeter.php",
+                "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class Greeter\n{\n    /** @return array{message: string} */\n    public function greet(string $name): array\n    {\n        return ['message' => \"Hello, {$name}!\"];\n    }\n}\n",
+            ),
+            (
+                "public/index.php",
+                r##"<?php
+
+declare(strict_types=1);
+
+use App\Greeter;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+use Slim\Factory\AppFactory;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$app = AppFactory::create();
+$app->addErrorMiddleware(true, true, true);
+
+$app->get('/health', function (Request $request, Response $response): Response {
+    $response->getBody()->write('{"status":"ok"}');
+    return $response->withHeader('Content-Type', 'application/json');
+});
+
+$app->get('/hello/{name}', function (Request $request, Response $response, array $args): Response {
+    $body = json_encode((new Greeter())->greet($args['name']), JSON_THROW_ON_ERROR);
+    $response->getBody()->write($body);
+    return $response->withHeader('Content-Type', 'application/json');
+});
+
+$app->run();
+"##,
+            ),
+        ],
+        tests: &[(
+            "tests/GreeterTest.php",
+            "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Greeter;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class GreeterTest extends TestCase\n{\n    public function testGreetsByName(): void\n    {\n        self::assertSame(['message' => 'Hello, maze!'], (new Greeter())->greet('maze'));\n    }\n}\n",
+        )],
+        run: Some("php -S localhost:8080 -t public"),
+        test_run: Some("vendor/bin/phpunit tests"),
+        gitignore: "vendor/\n",
+        main: "public/index.php",
+    },
+    Starter {
+        title: "PHP Library (PHPUnit)",
+        subtitle: "PHP 8 · Composer package · PHPUnit",
+        language: "PHP",
+        build: "Composer",
+        default_name: "php-lib",
+        files: &[
+            (
+                "composer.json",
+                r##"{
+    "name": "daedalus/{{kebab}}",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.1"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "{{Pascal}}\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "{{Pascal}}\\Tests\\": "tests/"
+        }
+    }
+}
+"##,
+            ),
+            (
+                "src/Slug.php",
+                "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{Pascal}};\n\nfinal class Slug\n{\n    public static function of(string $text): string\n    {\n        $slug = strtolower(trim((string) preg_replace('/[^A-Za-z0-9]+/', '-', $text), '-'));\n        return $slug === '' ? 'n-a' : $slug;\n    }\n}\n",
+            ),
+            (
+                "phpunit.xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<phpunit bootstrap=\"vendor/autoload.php\" colors=\"true\">\n    <testsuites>\n        <testsuite name=\"default\">\n            <directory>tests</directory>\n        </testsuite>\n    </testsuites>\n</phpunit>\n",
+            ),
+        ],
+        tests: &[(
+            "tests/SlugTest.php",
+            "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{Pascal}}\\Tests;\n\nuse PHPUnit\\Framework\\TestCase;\nuse {{Pascal}}\\Slug;\n\nfinal class SlugTest extends TestCase\n{\n    public function testMakesUrlSlugs(): void\n    {\n        self::assertSame('hello-maze', Slug::of('Hello, Maze!'));\n        self::assertSame('n-a', Slug::of('!!!'));\n    }\n}\n",
+        )],
+        run: Some("composer install"),
+        test_run: Some("vendor/bin/phpunit"),
+        gitignore: "vendor/\ncomposer.lock\n",
+        main: "src/Slug.php",
+    },
+    Starter {
         title: "Zig Program",
         subtitle: "Zig · zig run / zig test",
         language: "Zig",

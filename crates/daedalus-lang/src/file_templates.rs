@@ -274,6 +274,28 @@ static BUILT_IN: &[BuiltIn] = &[
     ),
     b("Dart Class", "dart", "class ${PASCAL_NAME} {\n}\n"),
     b("Swift File", "swift", "import Foundation\n\n"),
+    // PHP and SQL
+    b(
+        "PHP Class",
+        "php",
+        "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class ${PASCAL_NAME}\n{\n}\n",
+    ),
+    b(
+        "PHP Interface",
+        "php",
+        "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\ninterface ${PASCAL_NAME}\n{\n}\n",
+    ),
+    b(
+        "PHP Enum",
+        "php",
+        "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nenum ${PASCAL_NAME}: string\n{\n}\n",
+    ),
+    b("PHP File", "php", "<?php\n\ndeclare(strict_types=1);\n\n"),
+    b(
+        "SQL File",
+        "sql",
+        "-- ${FILE_NAME}: run it in the Database window (Ctrl+Enter)\n\n",
+    ),
     // Shared
     b(
         "Shell Script",

@@ -694,34 +694,34 @@ impl DaedalusApp {
                     self.bus.push(Command::GradleTasksLoaded(Err(e)));
                 }
             }
-            Command::DbLoad(path) => {
-                let p = path.clone();
+            Command::DbLoad(target) => {
+                let t = target.clone();
                 let started = self.spawn_job(ctx, "db-schema", move |send| {
-                    let schema = daedalus_core::database::schema(&p);
+                    let schema = daedalus_core::database::schema(&t);
                     send(Command::DbLoaded {
-                        path: p,
+                        target: t,
                         schema: Box::new(schema),
                     });
                 });
                 if let Err(e) = started {
                     self.bus.push(Command::DbLoaded {
-                        path,
+                        target,
                         schema: Box::new(Err(e)),
                     });
                 }
             }
-            Command::DbRun { path, sql } => {
-                let p = path.clone();
+            Command::DbRun { target, sql } => {
+                let t = target.clone();
                 let started = self.spawn_job(ctx, "db-query", move |send| {
-                    let result = daedalus_core::database::run(&p, &sql);
+                    let result = daedalus_core::database::run(&t, &sql);
                     send(Command::DbRan {
-                        path: p,
+                        target: t,
                         result: Box::new(result),
                     });
                 });
                 if let Err(e) = started {
                     self.bus.push(Command::DbRan {
-                        path,
+                        target,
                         result: Box::new(Err(e)),
                     });
                 }

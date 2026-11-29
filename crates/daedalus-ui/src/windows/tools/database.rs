@@ -3,7 +3,9 @@
 //! result grid with row count and timing. Side by side when wide, stacked
 //! when narrow.
 
+use daedalus_core::database::DbTarget;
 use daedalus_core::db_ui::DatabaseState;
+use daedalus_core::mysql::MySqlConn;
 use daedalus_core::{AppState, Command, CommandBus, DbAction, WindowId};
 use egui::{Align2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
@@ -25,12 +27,16 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let db = &state.db;
     let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_H));
     toolbar(ui, bar, state, bus);
-    let rest = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+    let mut rest = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+    if let Some(form) = &db.mysql_form {
+        let h = mysql_form(ui, rest, form, bus);
+        rest.min.y += h;
+    }
     if db.current.is_none() {
-        let msg = if state.project.root.is_none() {
-            "Open a project to browse its databases."
+        let msg = if state.project.root.is_none() && db.targets.is_empty() {
+            "Open a project to browse its databases, or add a MySQL connection (+ MySQL)."
         } else {
-            "No SQLite database in this project.\nAdd a .sqlite or .db file, then ↻ Refresh."
+            "No database yet.\nAdd a .sqlite file and ↻ Refresh, put DB_* keys in .env,\nor add a MySQL / MariaDB connection (+ MySQL)."
         };
         ui.painter().text(
             rest.center(),
@@ -120,10 +126,13 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
     t.spacing_mut().item_spacing.x = 12.0;
     widgets::text(&mut t, "Database", theme::semibold(13.0), theme::ACCENT);
     if let Some(cur) = &db.current {
-        let name = cur
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = match cur {
+            DbTarget::Sqlite(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            DbTarget::MySql(c) => format!("🐬 {}", c.label()),
+        };
         let resp = t.add(
             egui::Button::new(RichText::new(format!("{name} ▾")).color(theme::TEXT_EMPHASIS))
                 .fill(theme::BG_BUTTON)
@@ -132,15 +141,31 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
         egui::Popup::menu(&resp).show(|ui| {
             ui.set_min_width(260.0);
             let root = state.project.root.clone().unwrap_or_default();
-            for f in &db.files {
-                let rel = f.strip_prefix(&root).unwrap_or(f).display().to_string();
-                if ui
-                    .add(egui::Button::new(rel).selected(Some(f) == db.current.as_ref()))
-                    .clicked()
-                {
-                    act(bus, DbAction::Select(f.clone()));
-                    ui.close();
-                }
+            for t in &db.targets {
+                let label = match t {
+                    DbTarget::Sqlite(_) => t.label(&root),
+                    DbTarget::MySql(c) if c.from_env => format!("🐬 {}  (.env)", c.label()),
+                    DbTarget::MySql(c) => format!("🐬 {}", c.label()),
+                };
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::Button::new(label).selected(Some(t) == db.current.as_ref()))
+                        .clicked()
+                    {
+                        act(bus, DbAction::Select(t.clone()));
+                        ui.close();
+                    }
+                    if let DbTarget::MySql(c) = t
+                        && !c.from_env
+                        && ui
+                            .small_button("✕")
+                            .on_hover_text("Forget this connection")
+                            .clicked()
+                    {
+                        act(bus, DbAction::RemoveMySql(c.clone()));
+                        ui.close();
+                    }
+                });
             }
         });
         let (dot, label, color) = match &db.schema {
@@ -157,7 +182,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
         if let Some(Err(e)) = &db.schema {
             r.on_hover_text(e);
         } else if let Some(Ok(s)) = &db.schema {
-            r.on_hover_text(format!("SQLite {}", s.sqlite_version));
+            r.on_hover_text(s.version.clone());
         }
     }
     t.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -173,6 +198,13 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
         .clicked()
         {
             bus.push(Command::CloseWindow(WindowId::Database));
+        }
+        if ui
+            .add(egui::Button::new("+ MySQL").selected(db.mysql_form.is_some()))
+            .on_hover_text("Connect to a MySQL or MariaDB server (uses the mysql client on PATH)")
+            .clicked()
+        {
+            act(bus, DbAction::ToggleMySqlForm);
         }
         if ui
             .button("↻ Refresh")
@@ -445,4 +477,77 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
                 }
             }
         });
+}
+
+const FORM_H: f32 = 76.0;
+
+/// New MySQL connection: host, port, user, password, database; Connect.
+/// Returns the height it took.
+fn mysql_form(ui: &mut Ui, rest: Rect, form: &MySqlConn, bus: &mut CommandBus) -> f32 {
+    let r = Rect::from_min_size(rest.min, vec2(rest.width(), FORM_H));
+    ui.painter().rect_filled(r, 0.0, theme::BG_BAR);
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom() - 0.5,
+        Stroke::new(1.0, theme::BORDER),
+    );
+    let mut f = form.clone();
+    let mut changed = false;
+    let mut connect = false;
+    let mut cancel = false;
+    let mut u = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(r.shrink2(vec2(12.0, 8.0)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    u.set_clip_rect(r);
+    widgets::text(
+        &mut u,
+        "New MySQL / MariaDB connection (the password is kept for this session only)",
+        theme::ui_font(12.0),
+        theme::TEXT_SECONDARY,
+    );
+    u.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let mut field = |ui: &mut Ui, label: &str, v: &mut String, w: f32, pw: bool| {
+            ui.label(RichText::new(label).color(theme::TEXT_DIM));
+            let resp = ui.add(
+                egui::TextEdit::singleline(v)
+                    .id_salt(("mysql_form", label))
+                    .desired_width(w)
+                    .password(pw),
+            );
+            changed |= resp.changed();
+            connect |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        };
+        field(ui, "Host", &mut f.host, 120.0, false);
+        let mut port = f.port.to_string();
+        field(ui, "Port", &mut port, 50.0, false);
+        if let Ok(p) = port.trim().parse() {
+            f.port = p;
+        } else if port.trim().is_empty() {
+            f.port = 0;
+        }
+        field(ui, "User", &mut f.user, 90.0, false);
+        let mut pw = f.password.clone().unwrap_or_default();
+        field(ui, "Password", &mut pw, 100.0, true);
+        f.password = (!pw.is_empty()).then_some(pw);
+        field(ui, "Database", &mut f.database, 110.0, false);
+        connect |= ui
+            .add_enabled(
+                f.validate().is_ok(),
+                egui::Button::new(RichText::new("Connect").color(theme::SUCCESS)),
+            )
+            .clicked();
+        cancel = ui.button("Cancel").clicked();
+    });
+    if changed {
+        act(bus, DbAction::SetMySqlForm(f));
+    }
+    if connect {
+        act(bus, DbAction::AddMySql);
+    } else if cancel {
+        act(bus, DbAction::ToggleMySqlForm);
+    }
+    FORM_H
 }

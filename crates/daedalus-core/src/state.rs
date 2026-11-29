@@ -1186,8 +1186,8 @@ impl AppState {
                 }
             }
             Command::GradleTasksLoaded(r) => self.gradle_tasks_loaded(r),
-            Command::DbLoaded { path, schema } => self.db_loaded(path, *schema),
-            Command::DbRan { path, result } => self.db_ran(path, *result),
+            Command::DbLoaded { target, schema } => self.db_loaded(target, *schema),
+            Command::DbRan { target, result } => self.db_ran(target, *result),
             Command::StructureView(a) => match a {
                 crate::command::StructureViewAction::SetFilter(f) => self.structure_view.filter = f,
                 crate::command::StructureViewAction::ToggleSort => {

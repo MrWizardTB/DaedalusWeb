@@ -44,6 +44,7 @@ edition-scripting = ["daedalus-services/edition-scripting"]
 edition-go = ["daedalus-services/edition-go"]
 edition-mobile = ["daedalus-services/edition-mobile"]
 edition-devops = ["daedalus-services/edition-devops", "database"]
+edition-php = ["daedalus-services/edition-php", "database"]
 
 [lints]
 workspace = true

@@ -105,6 +105,16 @@ fn kind_of(lang: Language, kind: &str) -> Option<MemberKind> {
         ) => Class,
         (L::C | L::Cpp, "function_definition") => Function,
         (L::C | L::Cpp, "field_declaration") => Field,
+        (l, k) if crate::syntax::is_php(l) => match k {
+            "class_declaration"
+            | "interface_declaration"
+            | "trait_declaration"
+            | "enum_declaration"
+            | "namespace_definition" => Class,
+            "function_definition" | "method_declaration" => Function,
+            "property_element" | "const_element" | "enum_case" => Field,
+            _ => return None,
+        },
         _ => return None,
     })
 }
@@ -122,6 +132,10 @@ fn text(rope: &Rope, n: Node<'_>) -> String {
 fn name_node<'a>(node: Node<'a>) -> Option<Node<'a>> {
     if node.kind() == "impl_item" {
         return node.child_by_field_name("type");
+    }
+    // PHP's `const A = 1;` element names itself with its first child.
+    if node.kind() == "const_element" {
+        return node.named_child(0);
     }
     if let Some(n) = node.child_by_field_name("name") {
         return Some(n);
@@ -398,6 +412,33 @@ mod tests {
     }
 
     use MemberKind::*;
+
+    #[test]
+    #[cfg_attr(
+        not(feature = "grammar-php"),
+        ignore = "needs grammars not in this edition: php"
+    )]
+    fn php_classes_methods_and_properties() {
+        let php = Language::named("PHP").unwrap();
+        let src = "<html><?php\nnamespace App;\n\nfinal class UserRepository\n{\n    private array $cache = [];\n    const TABLE = 'users';\n\n    public function find(int $id): ?array\n    {\n        return null;\n    }\n}\n\nfunction helper(): void {}\n";
+        let names: Vec<(MemberKind, String)> = outline(php, src)
+            .into_iter()
+            .map(|(_, k, n, _)| (k, n))
+            .collect();
+        assert!(
+            names.contains(&(Class, "UserRepository".into())),
+            "{names:?}"
+        );
+        assert!(names.contains(&(Function, "find".into())), "{names:?}");
+        assert!(names.contains(&(Function, "helper".into())), "{names:?}");
+        assert!(names.contains(&(Field, "TABLE".into())), "{names:?}");
+        assert!(
+            names
+                .iter()
+                .any(|(k, n)| *k == Field && n.contains("cache")),
+            "{names:?}"
+        );
+    }
 
     #[test]
     #[cfg_attr(

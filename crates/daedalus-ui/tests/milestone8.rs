@@ -126,13 +126,13 @@ fn run_effect(state: &mut AppState, fx: Command) {
             let snap = daedalus_core::vcs::snapshot(&root, 100);
             state.apply(Command::VcsLoaded(Box::new(snap)))
         }
-        Command::DbLoad(path) => {
-            let schema = Box::new(daedalus_core::database::schema(&path));
-            state.apply(Command::DbLoaded { path, schema })
+        Command::DbLoad(target) => {
+            let schema = Box::new(daedalus_core::database::schema(&target));
+            state.apply(Command::DbLoaded { target, schema })
         }
-        Command::DbRun { path, sql } => {
-            let result = Box::new(daedalus_core::database::run(&path, &sql));
-            state.apply(Command::DbRan { path, result })
+        Command::DbRun { target, sql } => {
+            let result = Box::new(daedalus_core::database::run(&target, &sql));
+            state.apply(Command::DbRan { target, result })
         }
         // A fixed machine: gdb installed, everything else missing.
         Command::ScanPlugins => {
@@ -221,7 +221,7 @@ fn database_shows_tables_and_runs_sql() {
     std::fs::create_dir_all(dir.join("data")).unwrap();
     let db = dir.join("data/maze.sqlite");
     std::fs::write(&db, "").unwrap();
-    daedalus_core::database::run(
+    daedalus_core::database::sqlite_run(
         &db,
         "create table mazes (id integer primary key, width int, height int, seed int);
          create table runs (id integer primary key, seed int, steps int, duration text);

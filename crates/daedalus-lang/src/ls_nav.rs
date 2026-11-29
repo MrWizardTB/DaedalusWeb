@@ -56,7 +56,11 @@ pub fn decls(language: Language, text: &str) -> Vec<Decl> {
     let lines: Vec<&str> = text.lines().collect();
     outline::members(language, &syntax, buffer.rope())
         .into_iter()
-        .map(|m| {
+        .map(|mut m| {
+            // PHP properties are declared as `$name` but used as `->name`.
+            if let Some(bare) = m.name.strip_prefix('$') {
+                m.name = bare.to_owned();
+            }
             let line_text = lines.get(m.line).copied().unwrap_or("");
             let col = find_word(line_text, &m.name).map_or(0, |b| utf16_len(&line_text[..b]));
             Decl {

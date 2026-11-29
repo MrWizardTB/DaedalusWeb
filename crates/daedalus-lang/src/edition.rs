@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn table_is_complete_and_unique() {
-        assert_eq!(EDITIONS.len(), 10);
+        assert_eq!(EDITIONS.len(), 11);
         for (i, a) in EDITIONS.iter().enumerate() {
             assert_eq!(a.id as usize, i + 1);
             for b in &EDITIONS[i + 1..] {
