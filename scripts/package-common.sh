@@ -9,7 +9,7 @@ VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 
-EDITION="${EDITION:-}"
+EDITION="${EDITION:-web}"
 if [[ -n "$EDITION" ]]; then
     row="$(awk -F'\t' -v s="$EDITION" '!/^#/ && $2 == s { print $2 "|" $3 "|" $4 "|" $5 "|" $8 }' \
         "$ROOT/packaging/editions.tsv")"
