@@ -11,6 +11,24 @@ Linux, macOS and Windows: see [docs/Packaging.md](docs/Packaging.md).
 A desktop IDE in Rust (eframe/egui), designed to match the *daedalusIDEA*
 canvas artboards.
 
+## Download
+
+No need to build from source: get an installer from
+[Releases](https://github.com/MrWizardTB/DaedalusWeb/releases/latest).
+
+| System | File |
+|---|---|
+| Windows 10/11 | `daedalus-web-<version>-windows-x64-setup.exe` (installer) or `-windows-x64.zip` (portable) |
+| macOS (Intel + Apple silicon) | `daedalus-web-<version>-macos-universal.dmg` |
+| Debian / Ubuntu | `daedalus-web_<version>_amd64.deb`, then `sudo apt install ./daedalus-web_*.deb` |
+| Other Linux | `daedalus-web-<version>-linux-x86_64.tar.gz`, unpack and run `./install.sh` |
+
+- **v2** (2.0.0, new brand): [latest release](https://github.com/MrWizardTB/DaedalusWeb/releases/latest), branch `v2`.
+- **v1** (0.1.0, the original look): [release v0.1.0](https://github.com/MrWizardTB/DaedalusWeb/releases/tag/v0.1.0), branch `v1`.
+
+Builds are unsigned: on Windows choose *More info › Run anyway*; on macOS
+right-click the app › *Open* the first time. `SHA256SUMS.txt` lists the checksums.
+
 ## Editions
 
 The same workspace also builds 15 single-language IDEs (Web, Java, C#, C,
