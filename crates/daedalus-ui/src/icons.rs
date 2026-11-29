@@ -1,0 +1,582 @@
+//! Icons. Most come from the daedalusIDEA icon pack (`assets/icons`): the
+//! `ui/` set is 24×24 stroke art in `currentColor`, rasterized white and
+//! tinted at paint time; the `languages/` set is full-colour file-type
+//! badges. A few shapes the pack lacks (logo, chevrons, window controls)
+//! are drawn with the painter. Rasterized textures are cached per size.
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use daedalus_core::project::NodeKind;
+use egui::{Color32, ColorImage, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, vec2};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Icon {
+    // ---- drawn with the painter
+    Logo,
+    Stop,
+    ChevronRight,
+    ChevronDown,
+    More,
+    Maximize,
+    Minimize,
+    // ---- icon pack, ui/
+    Plus,
+    AiAssistant,
+    Archive,
+    Bookmark,
+    Branch,
+    Build,
+    Check,
+    Close,
+    CodeReview,
+    Commit,
+    Config,
+    Database,
+    Bug,
+    Delete,
+    Diff,
+    File,
+    Folder,
+    FolderOpen,
+    Gradle,
+    Ignored,
+    Image,
+    Intellisense,
+    JavaFile,
+    KotlinFile,
+    LiveShare,
+    Lock,
+    Markdown,
+    Minus,
+    Notifications,
+    Package,
+    Plugin,
+    Print,
+    Profiler,
+    PullRequest,
+    Refresh,
+    Rename,
+    Play,
+    Script,
+    Search,
+    Settings,
+    SourceRoot,
+    Structure,
+    Terminal,
+    TestFile,
+    TestFolder,
+    Toml,
+    Tracked,
+    Problems,
+}
+
+macro_rules! svg {
+    ($p:literal) => {
+        include_bytes!(concat!("../assets/icons/", $p)).as_slice()
+    };
+}
+
+impl Icon {
+    /// The pack's SVG for this icon, or `None` for a painter-drawn one.
+    fn svg(self) -> Option<&'static [u8]> {
+        Some(match self {
+            Icon::Logo
+            | Icon::Stop
+            | Icon::ChevronRight
+            | Icon::ChevronDown
+            | Icon::More
+            | Icon::Maximize
+            | Icon::Minimize => return None,
+            Icon::Plus => svg!("ui/add.svg"),
+            Icon::AiAssistant => svg!("ui/ai-assistant.svg"),
+            Icon::Archive => svg!("ui/archive.svg"),
+            Icon::Bookmark => svg!("ui/bookmark.svg"),
+            Icon::Branch => svg!("ui/branch.svg"),
+            Icon::Build => svg!("ui/build.svg"),
+            Icon::Check => svg!("ui/check.svg"),
+            Icon::Close => svg!("ui/close.svg"),
+            Icon::CodeReview => svg!("ui/code-review.svg"),
+            Icon::Commit => svg!("ui/commit.svg"),
+            Icon::Config => svg!("ui/config.svg"),
+            Icon::Database => svg!("ui/database.svg"),
+            Icon::Bug => svg!("ui/debug.svg"),
+            Icon::Delete => svg!("ui/delete.svg"),
+            Icon::Diff => svg!("ui/diff.svg"),
+            Icon::File => svg!("ui/file.svg"),
+            Icon::Folder => svg!("ui/folder.svg"),
+            Icon::FolderOpen => svg!("ui/folder-open.svg"),
+            Icon::Gradle => svg!("ui/gradle.svg"),
+            Icon::Ignored => svg!("ui/ignored.svg"),
+            Icon::Image => svg!("ui/image.svg"),
+            Icon::Intellisense => svg!("ui/intellisense.svg"),
+            Icon::JavaFile => svg!("ui/java-file.svg"),
+            Icon::KotlinFile => svg!("ui/kotlin-file.svg"),
+            Icon::LiveShare => svg!("ui/live-share.svg"),
+            Icon::Lock => svg!("ui/lock.svg"),
+            Icon::Markdown => svg!("ui/markdown.svg"),
+            Icon::Minus => svg!("ui/minus.svg"),
+            Icon::Notifications => svg!("ui/notifications.svg"),
+            Icon::Package => svg!("ui/package.svg"),
+            Icon::Plugin => svg!("ui/plugin.svg"),
+            Icon::Print => svg!("ui/print.svg"),
+            Icon::Profiler => svg!("ui/profiler.svg"),
+            Icon::PullRequest => svg!("ui/pull-request.svg"),
+            Icon::Refresh => svg!("ui/refresh.svg"),
+            Icon::Rename => svg!("ui/rename.svg"),
+            Icon::Play => svg!("ui/run.svg"),
+            Icon::Script => svg!("ui/script.svg"),
+            Icon::Search => svg!("ui/search.svg"),
+            Icon::Settings => svg!("ui/settings.svg"),
+            Icon::SourceRoot => svg!("ui/source-root.svg"),
+            Icon::Structure => svg!("ui/structure.svg"),
+            Icon::Terminal => svg!("ui/terminal.svg"),
+            Icon::TestFile => svg!("ui/test-file.svg"),
+            Icon::TestFolder => svg!("ui/test-folder.svg"),
+            Icon::Toml => svg!("ui/toml.svg"),
+            Icon::Tracked => svg!("ui/tracked.svg"),
+            Icon::Problems => svg!("ui/warning.svg"),
+        })
+    }
+}
+
+/// A language badge from the pack, by file stem (`"rust"`, `"python"`).
+fn lang_svg(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "c" => svg!("languages/c.svg"),
+        "cpp" => svg!("languages/cpp.svg"),
+        "csharp" => svg!("languages/csharp.svg"),
+        "css" => svg!("languages/css.svg"),
+        "dart" => svg!("languages/dart.svg"),
+        "elixir" => svg!("languages/elixir.svg"),
+        "go" => svg!("languages/go.svg"),
+        "gradle" => svg!("languages/gradle.svg"),
+        "haskell" => svg!("languages/haskell.svg"),
+        "html" => svg!("languages/html.svg"),
+        "java" => svg!("languages/java.svg"),
+        "javascript" => svg!("languages/javascript.svg"),
+        "json" => svg!("languages/json.svg"),
+        "kotlin" => svg!("languages/kotlin.svg"),
+        "markdown" => svg!("languages/markdown.svg"),
+        "php" => svg!("languages/php.svg"),
+        "python" => svg!("languages/python.svg"),
+        "ruby" => svg!("languages/ruby.svg"),
+        "rust" => svg!("languages/rust.svg"),
+        "scala" => svg!("languages/scala.svg"),
+        "shell" => svg!("languages/shell.svg"),
+        "sql" => svg!("languages/sql.svg"),
+        "svelte" => svg!("languages/svelte.svg"),
+        "swift" => svg!("languages/swift.svg"),
+        "typescript" => svg!("languages/typescript.svg"),
+        "vue" => svg!("languages/vue.svg"),
+        _ => return None,
+    })
+}
+
+/// What to show before a name in the project tree or on an editor tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileIcon {
+    /// Monochrome pack icon, tinted.
+    Ui(Icon),
+    /// Full-colour language badge (a `languages/` file stem).
+    Lang(&'static str),
+}
+
+/// The language badge for a file name, by extension (or whole name).
+pub fn language_of(file_name: &str) -> Option<&'static str> {
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(".gradle") || lower.ends_with(".gradle.kts") {
+        return Some("gradle");
+    }
+    let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
+    Some(match ext {
+        "rs" => "rust",
+        "py" | "pyi" => "python",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "ts" | "mts" | "cts" | "tsx" => "typescript",
+        "go" => "go",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "cs" => "csharp",
+        "css" | "scss" | "sass" | "less" => "css",
+        "dart" => "dart",
+        "ex" | "exs" => "elixir",
+        "hs" | "lhs" => "haskell",
+        "html" | "htm" => "html",
+        "json" | "jsonc" => "json",
+        "md" | "markdown" => "markdown",
+        "php" => "php",
+        "rb" => "ruby",
+        "scala" | "sc" => "scala",
+        "sh" | "bash" | "zsh" | "fish" => "shell",
+        "sql" => "sql",
+        "svelte" => "svelte",
+        "swift" => "swift",
+        "vue" => "vue",
+        _ => return None,
+    })
+}
+
+/// The icon for a file (by name) when it has no language badge.
+fn file_kind_icon(file_name: &str) -> Icon {
+    let lower = file_name.to_ascii_lowercase();
+    let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
+    match (lower.as_str(), ext) {
+        (".gitignore" | ".dockerignore" | ".ignore", _) => Icon::Ignored,
+        (_, "toml") => Icon::Toml,
+        (_, "lock") => Icon::Lock,
+        (_, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "bmp") => Icon::Image,
+        (_, "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "jar" | "war") => Icon::Archive,
+        (_, "db" | "sqlite" | "sqlite3") => Icon::Database,
+        (_, "yaml" | "yml" | "ini" | "cfg" | "conf" | "xml" | "properties" | "env") => Icon::Config,
+        (".env" | ".editorconfig", _) => Icon::Config,
+        _ => Icon::File,
+    }
+}
+
+/// The icon for a project-tree node.
+pub fn for_node(name: &str, kind: NodeKind, expanded: bool) -> FileIcon {
+    match kind {
+        NodeKind::File => for_file(name),
+        NodeKind::Group => FileIcon::Ui(Icon::Package),
+        NodeKind::Root | NodeKind::Dir => FileIcon::Ui(match name {
+            "src" if kind == NodeKind::Dir => Icon::SourceRoot,
+            "test" | "tests" | "__tests__" | "spec" if kind == NodeKind::Dir => Icon::TestFolder,
+            _ if expanded => Icon::FolderOpen,
+            _ => Icon::Folder,
+        }),
+    }
+}
+
+/// The icon for a file name (editor tabs, file nodes).
+pub fn for_file(name: &str) -> FileIcon {
+    match language_of(name) {
+        Some(lang) => FileIcon::Lang(lang),
+        None => FileIcon::Ui(file_kind_icon(name)),
+    }
+}
+
+/// Paint a file icon centred in `rect`. `tint` colours monochrome icons;
+/// language badges keep their own colours.
+pub fn paint_file(painter: &Painter, rect: Rect, icon: FileIcon, tint: Color32) {
+    match icon {
+        FileIcon::Ui(i) => paint(painter, rect, i, tint),
+        FileIcon::Lang(name) => {
+            if let Some(bytes) = lang_svg(name) {
+                paint_svg(painter, rect, name, bytes, Color32::WHITE);
+            }
+        }
+    }
+}
+
+/// Paint `icon` centred in `rect` (drawn at the rect's smaller side).
+pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    if let Some(bytes) = icon.svg() {
+        paint_svg(painter, rect, icon, bytes, color);
+        return;
+    }
+    let size = rect.width().min(rect.height());
+    let scale = size / 24.0;
+    let c = Canvas {
+        painter,
+        origin: rect.center() - vec2(size, size) / 2.0,
+        scale,
+        stroke: Stroke::new((1.6 * scale).max(1.0), color),
+        color,
+    };
+    match icon {
+        Icon::Logo => {
+            let c2 = Canvas {
+                stroke: Stroke::new(1.4 * scale, color),
+                ..c
+            };
+            c2.rect(2.0, 2.0, 20.0, 20.0, 4.0);
+            let c3 = Canvas {
+                stroke: Stroke::new(1.8 * scale, color),
+                ..c2
+            };
+            c3.line(&[(6.0, 17.0), (6.0, 7.0), (14.0, 7.0)]);
+            c3.quad((14.0, 7.0), (18.0, 7.0), (18.0, 11.0));
+            c3.quad((18.0, 11.0), (18.0, 15.0), (14.0, 15.0));
+            c3.line(&[(14.0, 15.0), (10.0, 15.0), (10.0, 11.0)]);
+            let faint = Canvas {
+                stroke: Stroke::new(1.0 * scale, color.gamma_multiply(0.5)),
+                ..c3
+            };
+            faint.line(&[(4.0, 4.0), (9.0, 9.0)]);
+            faint.line(&[(20.0, 4.0), (15.0, 9.0)]);
+        }
+        Icon::Stop => c.filled(&[(7.0, 7.0), (17.0, 7.0), (17.0, 17.0), (7.0, 17.0)]),
+        Icon::ChevronRight => c.line(&[(10.0, 7.0), (15.0, 12.0), (10.0, 17.0)]),
+        Icon::ChevronDown => c.line(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]),
+        Icon::More => {
+            for x in [6.0, 12.0, 18.0] {
+                painter.circle_filled(c.p(x, 12.0), 1.4 * scale, color);
+            }
+        }
+        Icon::Maximize => c.rect(5.0, 5.0, 14.0, 14.0, 1.0),
+        Icon::Minimize => c.line(&[(5.0, 12.0), (19.0, 12.0)]),
+        _ => {}
+    }
+}
+
+/// Small helper: allocate a square and paint an icon in it.
+pub fn icon_rect(center: Pos2, size: f32) -> Rect {
+    Rect::from_center_size(center, vec2(size, size))
+}
+
+// ---- SVG rasterization ----------------------------------------------------------
+
+/// Rasterized textures by (icon key, pixel size).
+#[derive(Clone, Default)]
+struct Cache(HashMap<(String, u32), Option<TextureHandle>>);
+
+fn paint_svg(
+    painter: &Painter,
+    rect: Rect,
+    key: impl std::fmt::Debug,
+    bytes: &'static [u8],
+    tint: Color32,
+) {
+    let size = rect.width().min(rect.height());
+    let ctx = painter.ctx();
+    let px = (size * ctx.pixels_per_point()).round().clamp(1.0, 512.0) as u32;
+    let key = (format!("{key:?}"), px);
+    let id = egui::Id::unique("daedalus_icon_cache");
+    let cached = ctx.data(|d| d.get_temp::<Cache>(id).and_then(|c| c.0.get(&key).cloned()));
+    let tex = match cached {
+        Some(t) => t,
+        None => {
+            let tex = rasterize(bytes, px).map(|img| {
+                ctx.load_texture(
+                    format!("icon:{}@{px}", key.0),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            ctx.data_mut(|d| {
+                d.get_temp_mut_or_default::<Cache>(id)
+                    .0
+                    .insert(key, tex.clone())
+            });
+            tex
+        }
+    };
+    if let Some(tex) = tex {
+        let r = Rect::from_center_size(rect.center(), vec2(size, size));
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        painter.image(tex.id(), r, uv, tint);
+    }
+}
+
+/// Font database for the badges' text: only the bundled JetBrains Mono, so
+/// rendering does not depend on what is installed.
+fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
+    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_font_data(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").to_vec());
+        db.set_monospace_family("JetBrains Mono");
+        Arc::new(db)
+    })
+    .clone()
+}
+
+/// Render an SVG into a `px`×`px` image. `currentColor` becomes white so
+/// the texture can be tinted.
+pub fn rasterize(bytes: &[u8], px: u32) -> Option<ColorImage> {
+    let text = std::str::from_utf8(bytes)
+        .ok()?
+        .replace("currentColor", "#FFFFFF");
+    let opt = resvg::usvg::Options {
+        font_family: "JetBrains Mono".into(),
+        fontdb: fontdb(),
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_str(&text, &opt).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(px, px)?;
+    let s = tree.size();
+    let scale = px as f32 / s.width().max(s.height());
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    Some(ColorImage::from_rgba_premultiplied(
+        [px as usize, px as usize],
+        pixmap.data(),
+    ))
+}
+
+// ---- painter-drawn shapes ---------------------------------------------------------
+
+/// Maps the 24×24 SVG viewBox into `rect`.
+struct Canvas<'a> {
+    painter: &'a Painter,
+    origin: Pos2,
+    scale: f32,
+    stroke: Stroke,
+    color: Color32,
+}
+
+impl Canvas<'_> {
+    fn p(&self, x: f32, y: f32) -> Pos2 {
+        self.origin + vec2(x, y) * self.scale
+    }
+
+    fn line(&self, pts: &[(f32, f32)]) {
+        let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| self.p(x, y)).collect();
+        self.painter.add(Shape::line(pts, self.stroke));
+    }
+
+    fn filled(&self, pts: &[(f32, f32)]) {
+        let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| self.p(x, y)).collect();
+        self.painter.add(egui::epaint::PathShape::convex_polygon(
+            pts,
+            self.color,
+            Stroke::NONE,
+        ));
+    }
+
+    fn quad(&self, a: (f32, f32), c: (f32, f32), b: (f32, f32)) {
+        self.painter
+            .add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                [self.p(a.0, a.1), self.p(c.0, c.1), self.p(b.0, b.1)],
+                false,
+                Color32::TRANSPARENT,
+                self.stroke,
+            ));
+    }
+
+    fn rect(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+        let r = Rect::from_min_max(self.p(x, y), self.p(x + w, y + h));
+        self.painter.rect_stroke(
+            r,
+            radius * self.scale,
+            self.stroke,
+            egui::StrokeKind::Middle,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every pack icon parses and leaves visible pixels.
+    #[test]
+    fn every_pack_svg_renders() {
+        let ui = [
+            Icon::Plus,
+            Icon::AiAssistant,
+            Icon::Archive,
+            Icon::Bookmark,
+            Icon::Branch,
+            Icon::Build,
+            Icon::Check,
+            Icon::Close,
+            Icon::CodeReview,
+            Icon::Commit,
+            Icon::Config,
+            Icon::Database,
+            Icon::Bug,
+            Icon::Delete,
+            Icon::Diff,
+            Icon::File,
+            Icon::Folder,
+            Icon::FolderOpen,
+            Icon::Gradle,
+            Icon::Ignored,
+            Icon::Image,
+            Icon::Intellisense,
+            Icon::JavaFile,
+            Icon::KotlinFile,
+            Icon::LiveShare,
+            Icon::Lock,
+            Icon::Markdown,
+            Icon::Minus,
+            Icon::Notifications,
+            Icon::Package,
+            Icon::Plugin,
+            Icon::Print,
+            Icon::Profiler,
+            Icon::PullRequest,
+            Icon::Refresh,
+            Icon::Rename,
+            Icon::Play,
+            Icon::Script,
+            Icon::Search,
+            Icon::Settings,
+            Icon::SourceRoot,
+            Icon::Structure,
+            Icon::Terminal,
+            Icon::TestFile,
+            Icon::TestFolder,
+            Icon::Toml,
+            Icon::Tracked,
+            Icon::Problems,
+        ];
+        for icon in ui {
+            let img = rasterize(icon.svg().unwrap(), 24).unwrap();
+            assert!(img.pixels.iter().any(|p| p.a() > 0), "{icon:?} is blank");
+        }
+        for lang in [
+            "c",
+            "cpp",
+            "csharp",
+            "css",
+            "dart",
+            "elixir",
+            "go",
+            "gradle",
+            "haskell",
+            "html",
+            "java",
+            "javascript",
+            "json",
+            "kotlin",
+            "markdown",
+            "php",
+            "python",
+            "ruby",
+            "rust",
+            "scala",
+            "svelte",
+            "vue",
+            "shell",
+            "sql",
+            "swift",
+            "typescript",
+        ] {
+            let img = rasterize(lang_svg(lang).unwrap(), 40).unwrap();
+            // The badge text is dark on the coloured tile: a dark pixel in
+            // the middle row means the label rendered.
+            let row = &img.pixels[20 * 40..21 * 40];
+            assert!(
+                row.iter().any(|p| p.r() < 80 && p.g() < 80 && p.a() > 200),
+                "{lang} badge has no label"
+            );
+        }
+    }
+
+    #[test]
+    fn file_icons_by_name() {
+        assert_eq!(for_file("main.rs"), FileIcon::Lang("rust"));
+        assert_eq!(for_file("build.gradle.kts"), FileIcon::Lang("gradle"));
+        assert_eq!(for_file("App.kt"), FileIcon::Lang("kotlin"));
+        assert_eq!(for_file("Cargo.toml"), FileIcon::Ui(Icon::Toml));
+        assert_eq!(for_file("Cargo.lock"), FileIcon::Ui(Icon::Lock));
+        assert_eq!(for_file(".gitignore"), FileIcon::Ui(Icon::Ignored));
+        assert_eq!(for_file("LICENSE"), FileIcon::Ui(Icon::File));
+        assert_eq!(
+            for_node("src", NodeKind::Dir, false),
+            FileIcon::Ui(Icon::SourceRoot)
+        );
+        assert_eq!(
+            for_node("docs", NodeKind::Dir, true),
+            FileIcon::Ui(Icon::FolderOpen)
+        );
+    }
+}

@@ -1,0 +1,55 @@
+[package]
+name = "daedalus-core"
+description = "Project model, editor buffer, LSP, VCS, debug and build for daedalusIDEA"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ropey.workspace = true
+serde.workspace = true
+toml.workspace = true
+serde_json.workspace = true
+lsp-types.workspace = true
+tree-sitter.workspace = true
+git2.workspace = true
+rusqlite = { workspace = true, optional = true }
+tree-sitter-rust.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-kotlin-ng.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-toml-ng.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-md.workspace = true
+tree-sitter-html.workspace = true
+tree-sitter-css.workspace = true
+
+[features]
+# SQLite engine for the Database tool window (devops and the all-languages build).
+database = ["dep:rusqlite"]
+# One edition per build (packaging/editions.tsv); none = all-languages build.
+edition-web = []
+edition-java = []
+edition-cs = []
+edition-c = []
+edition-cpp = []
+edition-asm = []
+edition-rust = []
+edition-python = []
+edition-ruby = []
+edition-lua = []
+edition-go = []
+edition-embedded = []
+edition-functional = []
+edition-mobile = []
+edition-devops = ["database"]
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "daedalus-ui"
+description = "egui windows for daedalusIDEA (one file per window)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+daedalus-core.workspace = true
+egui.workspace = true
+ropey.workspace = true
+resvg.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+daedalus-core = { workspace = true, features = ["database"] }
+git2.workspace = true

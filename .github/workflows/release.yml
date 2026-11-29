@@ -1,0 +1,179 @@
+# Build, test and package daedalusIDEA and its 15 editions on Linux, macOS and Windows.
+# - Every run (manual or tag) uploads the packages as workflow artifacts.
+# - Pushing a tag like v0.2.0 also creates a GitHub release with them.
+# - Manual runs can limit the editions: Run workflow › editions = "rust,go" (default: all).
+# Optional secrets: MACOS_SIGN_IDENTITY / MACOS_CERT_P12 / MACOS_CERT_PASSWORD,
+# WINDOWS_SIGN_PFX_BASE64 / WINDOWS_SIGN_PASSWORD. Without them builds are unsigned.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      editions:
+        description: 'Comma-separated slugs from packaging/editions.tsv ("default" = all-languages build), or "all"'
+        default: all
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Tests once (all-languages build + isolation suite), and picks the editions.
+  test:
+    runs-on: ubuntu-22.04
+    outputs:
+      editions: ${{ steps.pick.outputs.editions }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev zlib1g-dev
+      - name: Test
+        run: cargo test --release --workspace
+      - name: Pick editions
+        id: pick
+        env:
+          WANT: ${{ github.event.inputs.editions || 'all' }}
+        run: |
+          all=$(awk -F'\t' '!/^#/ && NF { print $2 }' packaging/editions.tsv)
+          if [ "$WANT" = all ]; then list="default $all"; else list=$(echo "$WANT" | tr ',' ' '); fi
+          for s in $list; do
+            [ "$s" = default ] || echo "$all" | grep -qx "$s" || { echo "unknown edition $s"; exit 1; }
+          done
+          echo "editions=$(printf '%s\n' $list | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: test
+    runs-on: ubuntu-22.04 # oldest supported glibc: the binary runs on newer ones too
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(needs.test.outputs.editions) }}
+    env:
+      EDITION: ${{ matrix.edition != 'default' && matrix.edition || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev zlib1g-dev
+          pip install pillow
+      - name: Edition tests
+        if: env.EDITION != ''
+        run: cargo test -q -p daedalus-core --features "edition-$EDITION"
+      - name: Package
+        run: scripts/package-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.edition }}
+          path: dist/*
+
+  macos:
+    needs: test
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(needs.test.outputs.editions) }}
+    env:
+      EDITION: ${{ matrix.edition != 'default' && matrix.edition || '' }}
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Import signing certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          echo "$MACOS_CERT_P12" | base64 --decode > cert.p12
+          security create-keychain -p ci build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+          rm cert.p12
+      - name: Package
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: scripts/package-macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.edition }}
+          path: dist/*
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(needs.test.outputs.editions) }}
+    env:
+      EDITION: ${{ matrix.edition != 'default' && matrix.edition || '' }}
+      HAS_CERT: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Signing certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\sign.pfx", [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
+          "WINDOWS_SIGN_PFX=$env:RUNNER_TEMP\sign.pfx" >> $env:GITHUB_ENV
+      - name: Package
+        env:
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+        shell: pwsh
+        run: .\scripts\package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.edition }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

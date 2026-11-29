@@ -1,0 +1,441 @@
+//! Welcome screen: start actions on the left, searchable recent projects on
+//! the right, tip cards at the bottom (Welcome artboard).
+
+use daedalus_core::config::unix_now;
+use daedalus_core::settings::SettingsPage;
+use daedalus_core::welcome::{self, RecentEntry};
+use daedalus_core::{AppState, BrowsePurpose, Command, CommandBus, WindowId};
+use egui::{Align, Align2, Color32, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
+
+use crate::icons::{self, Icon};
+use crate::theme;
+use crate::widgets::{self, ButtonKind};
+
+const LEFT_W: f32 = 340.0;
+const ROW_H: f32 = 64.0;
+
+/// Avatar fills from the artboard (blue, green, brown) plus two more.
+const AVATARS: [Color32; 5] = [
+    Color32::from_rgb(0x2E, 0x43, 0x6E),
+    Color32::from_rgb(0x3A, 0x4D, 0x3F),
+    Color32::from_rgb(0x4A, 0x3B, 0x2E),
+    Color32::from_rgb(0x4A, 0x2E, 0x44),
+    Color32::from_rgb(0x2E, 0x4A, 0x4A),
+];
+
+pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
+    egui::CentralPanel::no_frame().show(ui, |ui| {
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, theme::BG_EDITOR);
+        let left = Rect::from_min_size(
+            full.min,
+            vec2(LEFT_W.min(full.width() * 0.4), full.height()),
+        );
+        let right = Rect::from_min_max(pos2(left.right() + 1.0, full.top()), full.max);
+        ui.painter().rect_filled(left, 0.0, theme::BG_BAR);
+        ui.painter().vline(
+            left.right() + 0.5,
+            left.y_range(),
+            Stroke::new(1.0, theme::BORDER),
+        );
+        let mut lui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(left.shrink2(vec2(36.0, 56.0)))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        left_column(&mut lui, state, bus);
+        let pad = if right.width() > 700.0 { 56.0 } else { 32.0 };
+        let mut rui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(right.shrink2(vec2(pad, 56.0)))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        right_column(&mut rui, state, bus);
+    });
+}
+
+fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
+    let area = ui.max_rect();
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+        ui.painter()
+            .rect_filled(r.shrink(3.7), 7.0, theme::BG_EDITOR);
+        icons::paint(ui.painter(), r, Icon::Logo, theme::ACCENT);
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(3.0);
+            widgets::text(
+                ui,
+                daedalus_core::edition::PRODUCT_NAME,
+                theme::semibold(20.0),
+                theme::TEXT_EMPHASIS,
+            );
+            // Long edition summaries wrap inside the sidebar instead of
+            // widening it (Web: "HTML, CSS/SCSS/Less, JS/TS, React, …").
+            ui.set_max_width(area.width() - 48.0);
+            let summary = daedalus_core::edition::current()
+                .map_or("Build your way out of any labyrinth", |e| e.summary);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(summary)
+                        .font(theme::ui_font(12.0))
+                        .color(theme::TEXT_SECONDARY),
+                )
+                .selectable(false)
+                .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+        });
+    });
+    ui.add_space(44.0);
+    let w = area.width();
+    ui.spacing_mut().item_spacing.y = 10.0;
+    let open_key = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::O);
+    let buttons: [(&str, ButtonKind, Option<Command>, Option<egui::KeyboardShortcut>); 4] = [
+        (
+            "New Project",
+            ButtonKind::Accent,
+            Some(Command::NewProject),
+            crate::actions::window_shortcut(WindowId::NewProject),
+        ),
+        (
+            "Open",
+            ButtonKind::Secondary,
+            Some(Command::OpenProjectDialog),
+            Some(open_key),
+        ),
+        (
+            "Clone from VCS",
+            ButtonKind::Secondary,
+            Some(Command::Vcs(daedalus_core::VcsAction::CloneOpen)),
+            None,
+        ),
+        (
+            "Import Gradle project",
+            ButtonKind::Secondary,
+            Some(Command::BrowseFolder(BrowsePurpose::OpenProject)),
+            None,
+        ),
+    ];
+    // Gradle import only where the Gradle tool window exists (Java, all-languages).
+    let gradle = daedalus_core::edition::has_tool_window(WindowId::Gradle);
+    for (label, kind, cmd, key) in buttons {
+        if label == "Import Gradle project" && !gradle {
+            continue;
+        }
+        let enabled = cmd.is_some();
+        let resp = ui
+            .add_enabled_ui(enabled, |ui| {
+                widgets::button_sized(ui, kind, label, Some(w), 36.0)
+            })
+            .inner;
+        // Shortcut hint, right-aligned inside the button.
+        if let Some(key) = key {
+            let hint = ui.ctx().format_shortcut(&key);
+            let color = match kind {
+                ButtonKind::Accent => theme::BG_EDITOR.gamma_multiply(0.7),
+                _ => theme::TEXT_SECONDARY,
+            };
+            ui.painter().text(
+                pos2(resp.rect.right() - 14.0, resp.rect.center().y),
+                Align2::RIGHT_CENTER,
+                hint,
+                theme::ui_font(12.0),
+                color,
+            );
+        }
+        if resp.clicked()
+            && let Some(cmd) = cmd
+        {
+            bus.push(cmd);
+        }
+    }
+
+    // Bottom: links, a way back to the open project, and the last error.
+    let mut bottom = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::bottom_up(Align::Min)),
+    );
+    bottom.spacing_mut().item_spacing.y = 8.0;
+    if widgets::link(&mut bottom, "Plugin marketplace").clicked() {
+        bus.push(Command::ShowWindow(WindowId::Plugins));
+    }
+    if widgets::link(&mut bottom, "Keymap cheat sheet").clicked() {
+        bus.push(Command::ShowSettingsPage(SettingsPage::Keymap));
+    }
+    if widgets::link(&mut bottom, "Learn the workspace").clicked() {
+        bus.push(Command::ShowWindow(WindowId::SearchEverywhere));
+    }
+    if !state.project.name.is_empty() {
+        bottom.add_space(12.0);
+        let label = format!("← Back to {}", state.project.name);
+        if widgets::button_sized(&mut bottom, ButtonKind::Secondary, &label, Some(w), 32.0)
+            .clicked()
+        {
+            bus.push(Command::CloseWindow(WindowId::Welcome));
+        }
+    }
+    if state.status.error && !state.status.activity.is_empty() {
+        bottom.add_space(12.0);
+        bottom.add(
+            egui::Label::new(
+                egui::RichText::new(&state.status.activity)
+                    .font(theme::ui_font(12.0))
+                    .color(theme::ERROR),
+            )
+            .wrap(),
+        );
+    }
+}
+
+fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
+    let area = ui.max_rect();
+    let mut open_first = false;
+    ui.horizontal(|ui| {
+        widgets::text(
+            ui,
+            "Recent projects",
+            theme::semibold(18.0),
+            theme::TEXT_EMPHASIS,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (changed, resp) = widgets::text_input_sized(
+                ui,
+                "welcome_search",
+                &state.welcome_ui.filter,
+                vec2(240.0f32.min(ui.available_width()), 30.0),
+                "Search projects",
+                false,
+                false,
+            );
+            if let Some(f) = changed {
+                bus.push(Command::SetWelcomeFilter(f));
+            }
+            open_first = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        });
+    });
+    ui.add_space(24.0);
+
+    let cards_h = 96.0;
+    let entries: Vec<&RecentEntry> = state.welcome_ui.visible().collect();
+    if open_first && let Some(e) = entries.first() {
+        bus.push(Command::OpenProject(e.path.clone()));
+    }
+    let list_max = (area.bottom() - ui.cursor().top() - cards_h - 24.0).max(ROW_H);
+    if entries.is_empty() {
+        let msg = if state.welcome_ui.entries.is_empty() {
+            "No recent projects yet. Create a new project or open a folder."
+        } else {
+            "No recent projects match the search."
+        };
+        widgets::text(ui, msg, theme::ui_font(13.0), theme::TEXT_SECONDARY);
+    } else {
+        let list_h = (entries.len() as f32 * ROW_H + 2.0).min(list_max);
+        let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), list_h), Sense::hover());
+        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(outer.shrink(1.0)));
+        list.set_clip_rect(outer.shrink(1.0));
+        list.spacing_mut().item_spacing.y = 0.0;
+        let now = unix_now();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        let marks = welcome::distinct_initials(&names);
+        ScrollArea::vertical().auto_shrink(false).show_rows(
+            &mut list,
+            ROW_H,
+            entries.len(),
+            |ui, range| {
+                for i in range {
+                    let last = i + 1 == entries.len();
+                    project_row(ui, entries[i], &marks[i], i == 0, last, now, bus);
+                }
+            },
+        );
+        ui.painter().rect_stroke(
+            outer,
+            8.0,
+            Stroke::new(1.0, theme::BG_BAR),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    // Tip cards pinned to the bottom.
+    let cards = Rect::from_min_max(pos2(area.left(), area.bottom() - cards_h), area.max);
+    let two = cards.width() >= 2.0 * 260.0 + 16.0;
+    let card_w = if two {
+        (cards.width() - 16.0) / 2.0
+    } else {
+        cards.width()
+    };
+    let first = Rect::from_min_size(cards.min, vec2(card_w, cards_h));
+    tip_card(ui, first, "Tip: Search Everywhere", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            widgets::text(ui, "Press", theme::ui_font(13.0), theme::TEXT_SECONDARY);
+            widgets::kbd(ui, "Shift Shift");
+            widgets::text(
+                ui,
+                "to find any file, class,",
+                theme::ui_font(13.0),
+                theme::TEXT_SECONDARY,
+            );
+            widgets::text(
+                ui,
+                "action or setting.",
+                theme::ui_font(13.0),
+                theme::TEXT_SECONDARY,
+            );
+        });
+    });
+    if two {
+        let second = Rect::from_min_size(
+            pos2(first.right() + 16.0, cards.top()),
+            vec2(card_w, cards_h),
+        );
+        tip_card(ui, second, "Daedalus Labyrinth", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                widgets::text(
+                    ui,
+                    "Maze engine and grid defaults",
+                    theme::ui_font(13.0),
+                    theme::TEXT_SECONDARY,
+                );
+                widgets::text(
+                    ui,
+                    "live in Settings.",
+                    theme::ui_font(13.0),
+                    theme::TEXT_SECONDARY,
+                );
+                let r = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new("Configure")
+                            .font(theme::ui_font(13.0))
+                            .color(theme::ACCENT),
+                    )
+                    .sense(Sense::click()),
+                );
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    bus.push(Command::ShowSettingsPage(SettingsPage::Labyrinth));
+                }
+            });
+        });
+    }
+}
+
+fn tip_card(ui: &mut Ui, rect: Rect, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.painter().rect(
+        rect,
+        8.0,
+        theme::BG_CARD,
+        Stroke::new(1.0, theme::BG_BAR),
+        egui::StrokeKind::Inside,
+    );
+    let mut c = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(16.0))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    c.spacing_mut().item_spacing.y = 6.0;
+    widgets::text(&mut c, title, theme::semibold(13.0), theme::TEXT_EMPHASIS);
+    body(&mut c);
+}
+
+fn project_row(
+    ui: &mut Ui,
+    e: &RecentEntry,
+    mark: &str,
+    first: bool,
+    last: bool,
+    now: u64,
+    bus: &mut CommandBus,
+) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, 0.0, theme::HOVER);
+    } else if first {
+        p.rect_filled(rect, 0.0, theme::BG_BAR);
+    }
+    if !last {
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, theme::BG_EDITOR),
+        );
+    }
+    let avatar = Rect::from_min_size(
+        pos2(rect.left() + 16.0, rect.center().y - 18.0),
+        vec2(36.0, 36.0),
+    );
+    let fill = AVATARS[welcome::avatar_index(&e.path, AVATARS.len())];
+    p.rect_filled(avatar, 7.0, if e.missing { theme::BG_BUTTON } else { fill });
+    p.text(
+        avatar.center(),
+        Align2::CENTER_CENTER,
+        mark,
+        theme::semibold(13.0),
+        theme::TEXT_EMPHASIS,
+    );
+
+    // Right side: age, then branch.
+    let age = welcome::relative_time(now, e.opened_at);
+    let age_rect = p.text(
+        pos2(rect.right() - 16.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        &age,
+        theme::ui_font(12.0),
+        theme::TEXT_DIM,
+    );
+    let mut text_right = rect.right() - 16.0 - 90.0f32.max(age_rect.width()) - 14.0;
+    if let Some(b) = &e.branch {
+        let r = p.text(
+            pos2(text_right, rect.center().y),
+            Align2::RIGHT_CENTER,
+            b,
+            theme::ui_font(12.0),
+            theme::SUCCESS,
+        );
+        text_right = r.left() - 14.0;
+    }
+    let x = avatar.right() + 14.0;
+    let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(text_right, rect.bottom()));
+    let tp = p.with_clip_rect(clip.intersect(p.clip_rect()));
+    tp.text(
+        pos2(x, rect.center().y - 9.0),
+        Align2::LEFT_CENTER,
+        &e.name,
+        theme::semibold(13.0),
+        if e.missing {
+            theme::TEXT_SECONDARY
+        } else {
+            theme::TEXT_EMPHASIS
+        },
+    );
+    let sub = format!("{} · {}", daedalus_core::project::tilde(&e.path), e.detail);
+    tp.text(
+        pos2(x, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        sub,
+        theme::ui_font(12.0),
+        if e.missing {
+            theme::ERROR
+        } else {
+            theme::TEXT_DIM
+        },
+    );
+
+    let resp = resp.on_hover_text(e.path.display().to_string());
+    resp.context_menu(|ui| {
+        if ui.button("Open").clicked() {
+            bus.push(Command::OpenProject(e.path.clone()));
+            ui.close();
+        }
+        if ui.button("Remove from Recent Projects").clicked() {
+            bus.push(Command::RemoveRecent(e.path.clone()));
+            ui.close();
+        }
+    });
+    if resp.clicked() {
+        bus.push(Command::OpenProject(e.path.clone()));
+    }
+}

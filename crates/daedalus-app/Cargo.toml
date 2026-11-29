@@ -1,0 +1,45 @@
+[package]
+name = "daedalus-app"
+description = "Daedalus Web desktop binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "daedalus-web"
+path = "src/main.rs"
+
+[dependencies]
+daedalus-core.workspace = true
+daedalus-ui.workspace = true
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+toml.workspace = true
+portable-pty.workspace = true
+serde_json.workspace = true
+
+[features]
+# The all-languages build has every tool window. Editions build with
+# --no-default-features so only their own windows are compiled in.
+default = ["edition-web"]
+database = ["daedalus-core/database"]
+edition-web = ["daedalus-core/edition-web"]
+edition-java = ["daedalus-core/edition-java"]
+edition-cs = ["daedalus-core/edition-cs"]
+edition-c = ["daedalus-core/edition-c"]
+edition-cpp = ["daedalus-core/edition-cpp"]
+edition-asm = ["daedalus-core/edition-asm"]
+edition-rust = ["daedalus-core/edition-rust"]
+edition-python = ["daedalus-core/edition-python"]
+edition-ruby = ["daedalus-core/edition-ruby"]
+edition-lua = ["daedalus-core/edition-lua"]
+edition-go = ["daedalus-core/edition-go"]
+edition-embedded = ["daedalus-core/edition-embedded"]
+edition-functional = ["daedalus-core/edition-functional"]
+edition-mobile = ["daedalus-core/edition-mobile"]
+edition-devops = ["daedalus-core/edition-devops"]
+
+[lints]
+workspace = true

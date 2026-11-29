@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+GenericName=Integrated Development Environment
+Comment=@SUMMARY@
+Exec=@BIN@ %F
+Icon=@APP_ID@
+Terminal=false
+Categories=Development;IDE;TextEditor;
+Keywords=code;editor;ide;
+MimeType=inode/directory;text/plain;text/x-rust;text/x-python;text/x-csrc;text/x-c++src;text/x-java;text/x-kotlin;
+StartupWMClass=@APP_ID@
