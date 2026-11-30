@@ -248,9 +248,9 @@ fn run_configurations_and_project_structure_render_real_data() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// IntelliJ-style New Project: sidebar with New Project, Empty Project and
-/// this edition's generators; Language buttons; a form; review with the
-/// file tree preview. Nothing from another edition shows.
+/// New Project: a searchable grid of this edition's templates with a
+/// Language filter and Empty Project last; a form; review with the file
+/// tree preview. Nothing from another edition shows.
 #[test]
 fn new_project_wizard_has_the_idea_layout() {
     use daedalus_core::new_project::{Template, new_project_languages};
@@ -262,13 +262,20 @@ fn new_project_wizard_has_the_idea_layout() {
     )));
     let mut h = Harness::new(state, 1440.0);
     h.settle();
-    for s in ["New Project", "Empty Project", "GENERATORS", "Files"] {
+    for s in [
+        "Language & template",
+        "Search templates",
+        "Language:",
+        "Empty Project",
+    ] {
         assert!(h.has(s), "{s:?} missing");
     }
     let langs = new_project_languages();
     assert!(!langs.is_empty());
-    for l in &langs {
-        assert!(h.has(l), "Language button {l}");
+    // Every template of this edition is a card.
+    let visible = h.state.wizard.as_ref().unwrap().visible_templates();
+    for t in visible.iter().filter(|t| **t != Template::Empty) {
+        assert!(h.has(t.title()), "card {}", t.title());
     }
     // Generators of other editions never show.
     let offers = daedalus_core::edition::offers_language;

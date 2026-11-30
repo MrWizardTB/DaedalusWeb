@@ -34,7 +34,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         "Maven",
         theme::semibold(13.0),
-        theme::ACCENT,
+        theme::accent(),
     );
     let button = |ui: &mut Ui, x: f32, glyph: &str, tip: &str| {
         let r = Rect::from_center_size(pos2(x, bar.center().y), vec2(22.0, 22.0));
@@ -102,7 +102,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     );
     let ours = state.run.config_name.starts_with("mvn ");
     let dot = match (&state.run.status, ours) {
-        (RunStatus::Running, true) => theme::ACCENT,
+        (RunStatus::Running, true) => theme::accent(),
         (RunStatus::Finished { success: false, .. }, true) => theme::error(),
         (_, true) => theme::success(),
         _ => theme::text_dim(),

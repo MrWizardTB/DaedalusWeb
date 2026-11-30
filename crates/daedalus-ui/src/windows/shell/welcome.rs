@@ -89,6 +89,16 @@ fn paint_hero(ui: &Ui, rect: Rect) {
     };
     ui.painter()
         .image(tex.id(), rect, uv, Color32::from_gray(HERO_DIM));
+    // Light themes: a pale wash over the dark duotone, so dark headings and
+    // the white cards on top stay readable.
+    if !theme::current().dark {
+        let bg = theme::bg_editor();
+        ui.painter().rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 214),
+        );
+    }
 }
 
 /// Brightness the hero image is drawn at (0–255).
@@ -96,40 +106,39 @@ const HERO_DIM: u8 = 72;
 
 fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let area = ui.max_rect();
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-        ui.painter()
-            .rect_filled(r.shrink(3.7), 7.0, theme::bg_editor());
-        icons::paint(ui.painter(), r, Icon::Logo, theme::ACCENT);
-        ui.add_space(4.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add_space(3.0);
-            widgets::text(
-                ui,
-                daedalus_core::edition::PRODUCT_NAME,
-                theme::semibold(20.0),
-                theme::text_emphasis(),
-            );
-            // Long edition summaries wrap inside the sidebar instead of
-            // widening it (Web: "HTML, CSS/SCSS/Less, JS/TS, React, …").
-            ui.set_max_width(area.width() - 48.0);
-            let summary = daedalus_core::edition::current()
-                .map_or("An IDE for every language, with nothing to download", |e| {
-                    e.summary
-                });
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(summary)
-                        .font(theme::ui_font(12.0))
-                        .color(theme::text_secondary()),
-                )
-                .selectable(false)
-                .wrap_mode(egui::TextWrapMode::Wrap),
-            );
+    // Logo, then the product name and summary at the column's full width,
+    // so long names ("Daedalus C/C++ & Assembly") wrap instead of running
+    // into the projects panel.
+    ui.set_max_width(area.width());
+    let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+    ui.painter()
+        .rect_filled(r.shrink(3.7), 7.0, theme::bg_editor());
+    icons::paint(ui.painter(), r, Icon::Logo, theme::accent());
+    ui.add_space(12.0);
+    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(daedalus_core::edition::PRODUCT_NAME)
+                .font(theme::semibold(20.0))
+                .color(theme::text_emphasis()),
+        )
+        .selectable(false)
+        .wrap_mode(egui::TextWrapMode::Wrap),
+    );
+    let summary = daedalus_core::edition::current()
+        .map_or("An IDE for every language, with nothing to download", |e| {
+            e.summary
         });
-    });
-    ui.add_space(44.0);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(summary)
+                .font(theme::ui_font(12.0))
+                .color(theme::text_secondary()),
+        )
+        .selectable(false)
+        .wrap_mode(egui::TextWrapMode::Wrap),
+    );
+    ui.add_space(32.0);
     let w = area.width();
     ui.spacing_mut().item_spacing.y = 10.0;
     let open_key = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::O);
@@ -180,7 +189,7 @@ fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         if let Some(key) = key {
             let hint = ui.ctx().format_shortcut(&key);
             let color = match kind {
-                ButtonKind::Accent => theme::bg_editor().gamma_multiply(0.7),
+                ButtonKind::Accent => theme::on_accent().gamma_multiply(0.7),
                 _ => theme::text_secondary(),
             };
             ui.painter().text(
@@ -264,7 +273,7 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     });
     ui.add_space(24.0);
 
-    let cards_h = 96.0;
+    let cards_h = 104.0;
     let entries: Vec<&RecentEntry> = state.welcome_ui.visible().collect();
     if open_first && let Some(e) = entries.first() {
         bus.push(Command::OpenProject(e.path.clone()));
@@ -280,6 +289,8 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     } else {
         let list_h = (entries.len() as f32 * ROW_H + 2.0).min(list_max);
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), list_h), Sense::hover());
+        // Solid card under the rows: the hero image must not show through.
+        ui.painter().rect_filled(outer, 8.0, theme::bg_card());
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(outer.shrink(1.0)));
         list.set_clip_rect(outer.shrink(1.0));
         list.spacing_mut().item_spacing.y = 0.0;
@@ -293,14 +304,14 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             |ui, range| {
                 for i in range {
                     let last = i + 1 == entries.len();
-                    project_row(ui, entries[i], &marks[i], i == 0, last, now, bus);
+                    project_row(ui, entries[i], &marks[i], last, now, bus);
                 }
             },
         );
         ui.painter().rect_stroke(
             outer,
             8.0,
-            Stroke::new(1.0, theme::bg_bar()),
+            Stroke::new(1.0, theme::border()),
             egui::StrokeKind::Inside,
         );
     }
@@ -315,23 +326,14 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     };
     let first = Rect::from_min_size(cards.min, vec2(card_w, cards_h));
     tip_card(ui, first, "Tip: Search Everywhere", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            widgets::text(ui, "Press", theme::ui_font(13.0), theme::text_secondary());
-            widgets::kbd(ui, "Shift Shift");
-            widgets::text(
-                ui,
-                "to find any file, class,",
-                theme::ui_font(13.0),
-                theme::text_secondary(),
-            );
-            widgets::text(
-                ui,
-                "action or setting.",
-                theme::ui_font(13.0),
-                theme::text_secondary(),
-            );
-        });
+        tip_text(
+            ui,
+            &[
+                ("Press ", false),
+                ("Shift Shift", true),
+                (" to find any file, class, action or setting.", false),
+            ],
+        );
     });
     if two {
         let second = Rect::from_min_size(
@@ -339,34 +341,47 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             vec2(card_w, cards_h),
         );
         tip_card(ui, second, "Language Servers", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                widgets::text(
-                    ui,
-                    "Daedalus Basic serves every language,",
-                    theme::ui_font(13.0),
-                    theme::text_secondary(),
-                );
-                widgets::text(
-                    ui,
-                    "with nothing to download.",
-                    theme::ui_font(13.0),
-                    theme::text_secondary(),
-                );
-                let r = ui.add(
-                    egui::Label::new(
-                        egui::RichText::new("Configure")
-                            .font(theme::ui_font(13.0))
-                            .color(theme::ACCENT),
-                    )
-                    .sense(Sense::click()),
-                );
-                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    bus.push(Command::ShowSettingsPage(SettingsPage::LanguageServers));
-                }
-            });
+            tip_text(
+                ui,
+                &[(
+                    "Daedalus Basic serves every language, with nothing to download.",
+                    false,
+                )],
+            );
+            if widgets::link(ui, "Configure language servers").clicked() {
+                bus.push(Command::ShowSettingsPage(SettingsPage::LanguageServers));
+            }
         });
     }
+}
+
+/// One wrapped paragraph; `true` parts are drawn as keys.
+fn tip_text(ui: &mut Ui, parts: &[(&str, bool)]) {
+    let mut job = egui::text::LayoutJob::default();
+    for (text, key) in parts {
+        let format = if *key {
+            egui::TextFormat {
+                font_id: theme::mono(12.0),
+                color: theme::text_emphasis(),
+                background: theme::bg_button(),
+                ..Default::default()
+            }
+        } else {
+            egui::TextFormat {
+                font_id: theme::ui_font(13.0),
+                color: theme::text_secondary(),
+                ..Default::default()
+            }
+        };
+        let text = if *key {
+            format!("\u{2009}{text}\u{2009}")
+        } else {
+            (*text).to_owned()
+        };
+        job.append(&text, 0.0, format);
+    }
+    job.wrap.max_width = ui.available_width();
+    ui.add(egui::Label::new(job).selectable(false));
 }
 
 fn tip_card(ui: &mut Ui, rect: Rect, title: &str, body: impl FnOnce(&mut Ui)) {
@@ -374,7 +389,7 @@ fn tip_card(ui: &mut Ui, rect: Rect, title: &str, body: impl FnOnce(&mut Ui)) {
         rect,
         8.0,
         theme::bg_card(),
-        Stroke::new(1.0, theme::bg_bar()),
+        Stroke::new(1.0, theme::border()),
         egui::StrokeKind::Inside,
     );
     let mut c = ui.new_child(
@@ -391,7 +406,6 @@ fn project_row(
     ui: &mut Ui,
     e: &RecentEntry,
     mark: &str,
-    first: bool,
     last: bool,
     now: u64,
     bus: &mut CommandBus,
@@ -400,14 +414,12 @@ fn project_row(
     let p = ui.painter();
     if resp.hovered() {
         p.rect_filled(rect, 0.0, theme::hover());
-    } else if first {
-        p.rect_filled(rect, 0.0, theme::bg_bar());
     }
     if !last {
         p.hline(
             rect.x_range(),
             rect.bottom() - 0.5,
-            Stroke::new(1.0, theme::bg_editor()),
+            Stroke::new(1.0, theme::border()),
         );
     }
     let avatar = Rect::from_min_size(

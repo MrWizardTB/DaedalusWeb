@@ -85,7 +85,7 @@ fn session_tab(ui: &mut Ui, t: &TerminalSession, active: bool, index: usize, bus
         p.rect_filled(
             Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
             0.0,
-            theme::ACCENT,
+            theme::accent(),
         );
     } else if resp.hovered() {
         p.rect_filled(rect, 0.0, theme::hover());

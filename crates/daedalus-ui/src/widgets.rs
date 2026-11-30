@@ -137,7 +137,7 @@ pub fn button_sized(
         _ => theme::semibold(13.0),
     };
     let (fill, fg, stroke) = match kind {
-        ButtonKind::Accent => (theme::ACCENT, theme::bg_editor(), Stroke::NONE),
+        ButtonKind::Accent => (theme::accent(), theme::on_accent(), Stroke::NONE),
         ButtonKind::Primary => (theme::primary_blue(), Color32::WHITE, Stroke::NONE),
         ButtonKind::Secondary => (
             theme::bg_button(),
@@ -241,7 +241,7 @@ pub fn header_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
         p.rect_filled(
             Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max),
             1.0,
-            theme::ACCENT,
+            theme::accent(),
         );
     } else if resp.hovered() {
         p.rect_filled(
@@ -305,13 +305,13 @@ pub fn checkbox(ui: &mut Ui, on: bool, label: &str) -> Response {
             vec2(14.0, 14.0),
         );
         if on {
-            p.rect_filled(bx, 3.0, theme::ACCENT);
+            p.rect_filled(bx, 3.0, theme::accent());
             let pts = vec![
                 egui::pos2(bx.left() + 3.0, bx.center().y),
                 egui::pos2(bx.left() + 6.0, bx.bottom() - 3.5),
                 egui::pos2(bx.right() - 3.0, bx.top() + 3.5),
             ];
-            p.add(egui::Shape::line(pts, Stroke::new(1.6, theme::bg_editor())));
+            p.add(egui::Shape::line(pts, Stroke::new(1.6, theme::on_accent())));
         } else {
             let stroke = if resp.hovered() {
                 theme::text_secondary()
@@ -353,7 +353,7 @@ pub fn kbd(ui: &mut Ui, text: &str) -> Response {
 /// Rounded filter chip ("All", "Files"): accent fill when active.
 pub fn filter_chip(ui: &mut Ui, text: &str, active: bool) -> Response {
     let (font, fg, bg) = if active {
-        (theme::semibold(12.0), theme::bg_editor(), theme::ACCENT)
+        (theme::semibold(12.0), theme::on_accent(), theme::accent())
     } else {
         (theme::ui_font(12.0), theme::text(), theme::bg_button())
     };
@@ -425,7 +425,7 @@ pub fn text_input_sized(
         p.rect_stroke(
             resp.rect,
             6.0,
-            Stroke::new(1.0, theme::ACCENT),
+            Stroke::new(1.0, theme::accent()),
             StrokeKind::Inside,
         );
         p.rect_stroke(

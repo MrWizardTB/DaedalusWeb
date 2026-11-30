@@ -98,7 +98,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     t.spacing_mut().item_spacing.x = 4.0;
-    widgets::text(&mut t, "Debug", theme::semibold(13.0), theme::ACCENT);
+    widgets::text(&mut t, "Debug", theme::semibold(13.0), theme::accent());
     t.add_space(8.0);
     let s = state.debug.session.as_ref();
     let name = s

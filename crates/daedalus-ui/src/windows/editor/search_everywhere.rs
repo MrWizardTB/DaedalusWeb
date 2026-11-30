@@ -110,7 +110,7 @@ fn badge_color(badge: char) -> Color32 {
         'C' => theme::syntax::keyword(),
         'f' => theme::syntax::function(),
         'F' => theme::success(),
-        'A' => theme::ACCENT,
+        'A' => theme::accent(),
         _ => theme::text_secondary(),
     }
 }

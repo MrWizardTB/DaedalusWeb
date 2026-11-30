@@ -23,7 +23,7 @@ fn badge(kind: MemberKind) -> (&'static str, Color32) {
     match kind {
         MemberKind::Class => ("C", theme::syntax::ty()),
         MemberKind::Function => ("ƒ", theme::syntax::function()),
-        MemberKind::Field => ("●", theme::ACCENT),
+        MemberKind::Field => ("●", theme::accent()),
     }
 }
 
@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         "Structure",
         theme::semibold(13.0),
-        theme::ACCENT,
+        theme::accent(),
     );
     if let Some((title, _)) = &data {
         p.text(

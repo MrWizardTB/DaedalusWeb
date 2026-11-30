@@ -255,7 +255,7 @@ fn generic_page(
         ui.horizontal(|ui| {
             // ● marks a setting that differs from its default.
             let dot = if draft.is_default(d.id) { " " } else { "●" };
-            widgets::text(ui, dot, theme::ui_font(10.0), theme::ACCENT);
+            widgets::text(ui, dot, theme::ui_font(10.0), theme::accent());
             ui.vertical(|ui| setting_row(ui, d, draft, state, bus));
         });
         ui.add_space(10.0);
@@ -613,7 +613,7 @@ fn keymap_page(ui: &mut Ui, filter: &str, draft: &Config, bus: &mut CommandBus) 
             Layout::left_to_right(Align::Center),
             |ui| {
                 let dot = if changed { "●" } else { " " };
-                widgets::text(ui, dot, theme::ui_font(10.0), theme::ACCENT);
+                widgets::text(ui, dot, theme::ui_font(10.0), theme::accent());
                 widgets::text(
                     ui,
                     a.label.trim_end_matches('…'),

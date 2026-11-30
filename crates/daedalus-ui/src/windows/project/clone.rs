@@ -78,7 +78,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                 ui.add_space(4.0);
                 if running {
                     ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0).color(theme::ACCENT));
+                        ui.add(egui::Spinner::new().size(14.0).color(theme::accent()));
                         widgets::text(
                             ui,
                             "Cloning…",

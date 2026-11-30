@@ -86,7 +86,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     t.spacing_mut().item_spacing.x = 14.0;
-    widgets::text(&mut t, "Profiler", theme::semibold(13.0), theme::ACCENT);
+    widgets::text(&mut t, "Profiler", theme::semibold(13.0), theme::accent());
     if !p.target.is_empty() {
         let mode = match p.mode {
             ProfileMode::Jvm => "CPU · methods",
@@ -189,7 +189,7 @@ fn cpu_chart(ui: &Ui, r: Rect, p: &ProfileState) {
             Stroke::NONE,
         ));
     }
-    painter.add(Shape::line(line, Stroke::new(1.5, theme::ACCENT)));
+    painter.add(Shape::line(line, Stroke::new(1.5, theme::accent())));
     if let Some(last) = pts.last() {
         painter.text(
             pos2(r.right() - 6.0, r.top() + 4.0),
@@ -273,7 +273,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
                         vec2(bar_w, ROW_H - 8.0),
                     ),
                     3.0,
-                    theme::ACCENT.gamma_multiply(0.14),
+                    theme::accent().gamma_multiply(0.14),
                 );
                 painter.text(
                     pos2(rr.left() + 14.0, rr.center().y),

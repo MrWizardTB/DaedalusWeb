@@ -79,7 +79,7 @@ fn header_row(ui: &mut Ui, rect: Rect, view: &PluginsView, cmds: &mut Vec<Comman
             h.painter().hline(
                 resp.rect.x_range(),
                 rect.bottom() - 1.5,
-                Stroke::new(2.0, theme::ACCENT),
+                Stroke::new(2.0, theme::accent()),
             );
         }
         if resp.clicked() {
@@ -164,7 +164,7 @@ fn category_color(c: PluginCategory) -> Color32 {
         PluginCategory::Testing => theme::syntax::string(),
         PluginCategory::Database => theme::syntax::number(),
         PluginCategory::Profiling => theme::syntax::ty(),
-        PluginCategory::Daedalus => theme::ACCENT,
+        PluginCategory::Daedalus => theme::accent(),
     }
 }
 

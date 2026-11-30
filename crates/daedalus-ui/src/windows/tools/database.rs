@@ -124,7 +124,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     t.spacing_mut().item_spacing.x = 12.0;
-    widgets::text(&mut t, "Database", theme::semibold(13.0), theme::ACCENT);
+    widgets::text(&mut t, "Database", theme::semibold(13.0), theme::accent());
     if let Some(cur) = &db.current {
         let name = match cur {
             DbTarget::Sqlite(p) => p
@@ -318,7 +318,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                             Align2::CENTER_CENTER,
                             key,
                             theme::ui_font(10.0),
-                            theme::ACCENT,
+                            theme::accent(),
                         );
                         let n = p.text(
                             pos2(cr.left() + 44.0, cr.center().y),

@@ -35,7 +35,56 @@ pub const ACCENT: Color32 = hex(daedalus_core::edition::ACCENT_RGB);
 /// The accent at `alpha` (0–255) for tinted fills: chips, selected strip
 /// buttons, focus glows.
 pub fn accent_tint(alpha: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), alpha)
+    let a = accent();
+    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), alpha)
+}
+
+/// WCAG relative luminance (0 = black, 1 = white).
+fn luminance(c: Color32) -> f32 {
+    let ch = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+/// WCAG contrast ratio between two colours (1–21).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The accent as drawn in the active theme: the edition colour, darkened in
+/// light themes until it holds 3:1 against the editor background, so pale
+/// accents (C/C++ slate, Python yellow) stay visible on white.
+pub fn accent() -> Color32 {
+    let bg = bg_editor();
+    let mut c = ACCENT;
+    for _ in 0..24 {
+        if contrast(c, bg) >= 3.0 {
+            break;
+        }
+        let k = if luminance(bg) > 0.5 { 0.9 } else { 1.1 };
+        let f = |v: u8| ((v as f32 * k).round().clamp(0.0, 255.0)) as u8;
+        c = Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()));
+    }
+    c
+}
+
+/// Text and marks drawn on an accent fill: near-black or white, whichever
+/// reads better on [`accent()`].
+pub fn on_accent() -> Color32 {
+    let a = accent();
+    let ink = Color32::from_rgb(0x14, 0x16, 0x1A);
+    if contrast(ink, a) >= contrast(Color32::WHITE, a) {
+        ink
+    } else {
+        Color32::WHITE
+    }
 }
 
 macro_rules! palette {
@@ -780,7 +829,7 @@ fn visuals(p: &Palette) -> Visuals {
 
     w.active.bg_fill = p.button_active;
     w.active.weak_bg_fill = p.button_active;
-    w.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    w.active.bg_stroke = Stroke::new(1.0, accent());
     w.active.fg_stroke = Stroke::new(1.0, p.text_emphasis);
     w.active.corner_radius = r4;
     w.active.expansion = 0.0;

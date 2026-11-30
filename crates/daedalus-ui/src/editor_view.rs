@@ -206,7 +206,7 @@ fn tab_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             p.rect_filled(
                 Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
                 0.0,
-                theme::ACCENT,
+                theme::accent(),
             );
         } else if resp.hovered() {
             p.rect_filled(rect, 0.0, theme::hover());
@@ -908,7 +908,7 @@ fn code_area(
                         Align2::CENTER_CENTER,
                         "★",
                         theme::ui_font(11.0),
-                        theme::ACCENT,
+                        theme::accent(),
                     );
                 }
             }
@@ -1300,7 +1300,7 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
         job.append(
             &seg(a, b),
             0.0,
-            egui::TextFormat::simple(theme::mono(12.0), theme::ACCENT),
+            egui::TextFormat::simple(theme::mono(12.0), theme::accent()),
         );
         job.append(
             &seg(b, chars.len()),

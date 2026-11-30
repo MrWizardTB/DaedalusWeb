@@ -36,7 +36,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         "Bookmarks",
         theme::semibold(13.0),
-        theme::ACCENT,
+        theme::accent(),
     );
     let button = |ui: &mut Ui, x: f32, glyph: &str, tip: &str| {
         let r = Rect::from_center_size(pos2(x, head.center().y), vec2(22.0, 22.0));

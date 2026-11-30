@@ -161,7 +161,7 @@ fn title_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         if let Some(e) = daedalus_core::edition::current() {
             logo_resp.on_hover_text(format!("{}\n{}", e.product, e.summary));
         }
-        icons::paint(ui.painter(), logo, Icon::Logo, theme::ACCENT);
+        icons::paint(ui.painter(), logo, Icon::Logo, theme::accent());
 
         // MenuBar claims the full row, so the rest of the bar lives inside it.
         egui::MenuBar::new().ui(ui, |ui| {
@@ -197,7 +197,7 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let show_project = avail >= project_w + run_w + icons_w;
     let show_run = avail >= run_w + icons_w;
     if show_project
-        && widgets::pill(ui, name, Some(PillLead::Dot(theme::ACCENT)), 0.0)
+        && widgets::pill(ui, name, Some(PillLead::Dot(theme::accent())), 0.0)
             .on_hover_text("Switch project")
             .clicked()
     {
@@ -215,7 +215,7 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         {
             bus.push(Command::ShowWindow(WindowId::SearchEverywhere));
         }
-        if widgets::icon_button(ui, Icon::Bug, theme::ACCENT, "Debug (Shift+F9)").clicked() {
+        if widgets::icon_button(ui, Icon::Bug, theme::accent(), "Debug (Shift+F9)").clicked() {
             bus.push(Command::Debug(daedalus_core::DebugAction::Start));
         }
         let running = state.run.status == RunStatus::Running;
@@ -329,7 +329,7 @@ fn strip_button(
     tip: &str,
 ) {
     let open = state.is_window_open(w);
-    let color = if open { theme::ACCENT } else { theme::icon() };
+    let color = if open { theme::accent() } else { theme::icon() };
     let resp = widgets::icon_toggle(ui, icon, color, open, tip, vec2(26.0, 26.0));
     if open {
         let r = resp.rect;
@@ -339,7 +339,7 @@ fn strip_button(
                 pos2(r.left() - 3.0, r.bottom() - 5.0),
             ),
             1.0,
-            theme::ACCENT,
+            theme::accent(),
         );
     }
     if resp.clicked() {
@@ -988,7 +988,7 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     ui,
                     tab.language.display_name(),
                     small.clone(),
-                    theme::ACCENT,
+                    theme::accent(),
                 );
                 widgets::text(
                     ui,

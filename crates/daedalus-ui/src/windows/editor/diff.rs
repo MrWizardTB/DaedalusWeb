@@ -85,7 +85,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
         Align2::LEFT_CENTER,
         "Diff",
         theme::semibold(13.0),
-        theme::ACCENT,
+        theme::accent(),
     );
     let name = d.rel.rsplit('/').next().unwrap_or(&d.rel);
     let what = if d.tracked {

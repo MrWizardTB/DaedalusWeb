@@ -19,7 +19,7 @@ const FILE_H: f32 = 26.0;
 fn dots() -> [egui::Color32; 5] {
     [
         theme::success(),
-        theme::ACCENT,
+        theme::accent(),
         theme::info(),
         theme::syntax::ty(),
         theme::text_secondary(),
@@ -32,7 +32,7 @@ fn act(bus: &mut CommandBus, a: VcsAction) {
 
 pub fn change_color(kind: ChangeKind) -> egui::Color32 {
     match kind {
-        ChangeKind::Modified | ChangeKind::Renamed => theme::ACCENT,
+        ChangeKind::Modified | ChangeKind::Renamed => theme::accent(),
         ChangeKind::Added => theme::success(),
         ChangeKind::Deleted | ChangeKind::Conflicted => theme::error(),
         ChangeKind::Untracked => theme::text_secondary(),
@@ -104,7 +104,7 @@ fn tab_row(ui: &mut Ui, row: Rect, state: &AppState, snap: &RepoSnapshot, bus: &
             t.painter().hline(
                 resp.rect.x_range(),
                 row.bottom() - 1.5,
-                Stroke::new(2.0, theme::ACCENT),
+                Stroke::new(2.0, theme::accent()),
             );
         }
         if resp.clicked() {
@@ -154,7 +154,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, snap: &RepoSnapshot, bus: &
             .layout(Layout::left_to_right(Align::Center)),
     );
     t.spacing_mut().item_spacing.x = 14.0;
-    widgets::text(&mut t, "Git", theme::semibold(13.0), theme::ACCENT);
+    widgets::text(&mut t, "Git", theme::semibold(13.0), theme::accent());
     branch_picker(&mut t, snap, bus);
     if let Some(busy) = &state.vcs.busy {
         // The sidebar is narrow: the running step shows on hover.
@@ -907,13 +907,13 @@ fn change_row(ui: &mut Ui, v: &VcsState, c: &daedalus_core::vcs::FileChange, bus
     let bx = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(12.0, 12.0));
     let box_resp = ui.interact(bx.expand(4.0), resp.id.with("tick"), Sense::click());
     if on {
-        ui.painter().rect_filled(bx, 3.0, theme::ACCENT);
+        ui.painter().rect_filled(bx, 3.0, theme::accent());
         ui.painter().text(
             bx.center(),
             Align2::CENTER_CENTER,
             "✓",
             theme::ui_font(10.0),
-            theme::bg_editor(),
+            theme::on_accent(),
         );
     } else {
         ui.painter().rect_stroke(

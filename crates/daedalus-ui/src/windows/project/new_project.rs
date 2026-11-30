@@ -1,6 +1,6 @@
-//! New Project wizard in the IntelliJ IDEA style, kept in three steps:
-//! 1. sidebar (New Project, Empty Project, Generators by language) with an
-//!    overview and the file tree preview,
+//! New Project wizard in three steps:
+//! 1. a searchable grid of template cards with a Language filter, Empty
+//!    Project last,
 //! 2. an IDEA-like form (Language and Build system buttons, JDK, Advanced
 //!    Settings, recent locations, which window to open in),
 //! 3. review with the preview and progress.
@@ -18,8 +18,9 @@ use crate::theme;
 use crate::widgets::{self, ButtonKind};
 use crate::windows::modal;
 
-const STEPPER_W: f32 = 200.0;
-const SIDEBAR_W: f32 = 250.0;
+const STEPPER_W: f32 = 260.0;
+const CARD_H: f32 = 84.0;
+const CARD_GAP: f32 = 16.0;
 const LABEL_W: f32 = 120.0;
 
 pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
@@ -37,7 +38,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
         ctx,
         "new_project",
         &title,
-        vec2(1040.0, 720.0),
+        vec2(1120.0, 740.0),
         48.0,
         |ui| {
             let full = ui.max_rect();
@@ -50,12 +51,12 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             );
             let mut nav_ui = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(nav.shrink2(vec2(16.0, 20.0)))
+                    .max_rect(nav.shrink2(vec2(22.0, 26.0)))
                     .layout(Layout::top_down(Align::Min)),
             );
             stepper(&mut nav_ui, w);
             let content = Rect::from_min_max(pos2(nav.right() + 1.0, full.top()), full.max);
-            let inner = content.shrink2(vec2(22.0, 18.0));
+            let inner = content.shrink2(vec2(32.0, 26.0));
             let footer = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 46.0), inner.max);
             let body = Rect::from_min_max(inner.min, pos2(inner.right(), footer.top() - 4.0));
             let mut body_ui = ui.new_child(
@@ -155,20 +156,20 @@ fn footer_buttons(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
 fn stepper(ui: &mut Ui, w: &WizardState) {
     let current = w.step.index();
     for (i, step) in WizardStep::ALL.into_iter().enumerate() {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
-        let c = pos2(rect.left() + 10.0, rect.center().y);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+        let c = pos2(rect.left() + 14.0, rect.center().y);
         let p = ui.painter();
         let (fill, text) = match i.cmp(&current) {
             std::cmp::Ordering::Less => (Some(theme::success()), theme::text_secondary()),
-            std::cmp::Ordering::Equal => (Some(theme::ACCENT), theme::text_emphasis()),
+            std::cmp::Ordering::Equal => (Some(theme::accent()), theme::text_emphasis()),
             std::cmp::Ordering::Greater => (None, theme::text_secondary()),
         };
         match fill {
             Some(f) => {
-                p.circle_filled(c, 10.0, f);
+                p.circle_filled(c, 14.0, f);
             }
             None => {
-                p.circle_stroke(c, 9.5, Stroke::new(1.0, theme::border_button()));
+                p.circle_stroke(c, 13.5, Stroke::new(1.0, theme::border_button()));
             }
         }
         if i < current {
@@ -177,34 +178,34 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
                 c + vec2(-1.2, 3.2),
                 c + vec2(4.0, -3.2),
             ];
-            p.add(egui::Shape::line(pts, Stroke::new(1.8, theme::bg_editor())));
+            p.add(egui::Shape::line(pts, Stroke::new(1.8, theme::on_accent())));
         } else {
             p.text(
                 c,
                 Align2::CENTER_CENTER,
                 (i + 1).to_string(),
-                theme::semibold(11.0),
+                theme::semibold(13.0),
                 if fill.is_some() {
-                    theme::bg_editor()
+                    theme::on_accent()
                 } else {
                     theme::text_secondary()
                 },
             );
         }
         p.text(
-            pos2(rect.left() + 28.0, rect.center().y),
+            pos2(rect.left() + 40.0, rect.center().y),
             Align2::LEFT_CENTER,
             step.title(),
-            theme::ui_font(13.0),
+            theme::ui_font(15.0),
             text,
         );
     }
-    ui.add_space(24.0);
+    ui.add_space(32.0);
     info_card(
         ui,
         match w.step {
             WizardStep::Template => {
-                "New Project picks a language's standard layout; Generators add a framework. Double-click to continue."
+                "Templates set up the build file, run configuration and a starter file. You can change everything later."
             }
             WizardStep::Details => {
                 "Your location, language, build system and JDK are remembered for the next project."
@@ -217,14 +218,14 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
 fn info_card(ui: &mut Ui, text: &str) {
     egui::Frame::new()
         .fill(theme::bg_card())
-        .corner_radius(6)
-        .inner_margin(Margin::same(12))
+        .corner_radius(8)
+        .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(text)
-                        .font(theme::ui_font(12.0))
+                        .font(theme::ui_font(13.0))
                         .color(theme::text_secondary()),
                 )
                 .wrap(),
@@ -232,157 +233,168 @@ fn info_card(ui: &mut Ui, text: &str) {
         });
 }
 
-// ---- step 1: sidebar + overview ------------------------------------------------
-
-/// Icon of a language: the icon of its usual file.
-fn lang_icon(lang: &str) -> icons::FileIcon {
-    match new_project::language_named(lang) {
-        Some(l) => icons::for_file(&format!("x.{}", l.primary_extension())),
-        None => icons::FileIcon::Ui(Icon::Folder),
-    }
-}
-
-/// Sidebar row: icon, label, selection fill.
-fn side_row(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    icon: icons::FileIcon,
-    label: &str,
-    selected: bool,
-    indent: f32,
-) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-    let bg = if selected {
-        Some(theme::selection())
-    } else if resp.hovered() {
-        Some(theme::hover())
-    } else {
-        None
-    };
-    if let Some(bg) = bg {
-        ui.painter().rect_filled(rect, 4.0, bg);
-    }
-    let x = rect.left() + 8.0 + indent;
-    icons::paint_file(
-        ui.painter(),
-        icons::icon_rect(pos2(x + 7.0, rect.center().y), 14.0),
-        icon,
-        theme::text_secondary(),
-    );
-    ui.painter().text(
-        pos2(x + 20.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        theme::ui_font(13.0),
-        if selected {
-            theme::text_emphasis()
-        } else {
-            theme::text()
-        },
-    );
-    resp
-}
-
-fn group_header(ui: &mut Ui, text: &str) {
-    ui.add_space(8.0);
-    widgets::text(ui, text, theme::semibold(11.0), theme::text_dim());
-    ui.add_space(2.0);
-}
+// ---- step 1: template grid ---------------------------------------------------
 
 fn templates(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
     let full = ui.max_rect();
-    let side = Rect::from_min_size(full.min, vec2(SIDEBAR_W, full.height()));
-    let right = Rect::from_min_max(pos2(side.right() + 20.0, full.top()), full.max);
-    ui.painter().vline(
-        side.right() + 10.5,
-        side.y_range(),
-        Stroke::new(1.0, theme::border()),
-    );
+    ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
 
-    let mut s = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(side)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    if let Some(f) = widgets::text_input(
-        &mut s,
-        "np_search",
-        &w.filter,
-        SIDEBAR_W,
-        "Search templates or languages",
-        false,
-    ) {
-        act(cmds, WizardAction::SetFilter(f));
+    // Search, then the Language filter on the right.
+    let langs = new_project::new_project_languages();
+    let drop_w = 170.0;
+    ui.horizontal(|ui| {
+        let search_w = (full.width() - drop_w - 110.0).max(160.0);
+        let (changed, _) = widgets::text_input_sized(
+            ui,
+            "np_search",
+            &w.filter,
+            vec2(search_w, 34.0),
+            "Search templates",
+            false,
+            false,
+        );
+        if let Some(f) = changed {
+            act(cmds, WizardAction::SetFilter(f));
+        }
+        widgets::text(
+            ui,
+            "Language:",
+            theme::ui_font(13.0),
+            theme::text_secondary(),
+        );
+        let mut opts: Vec<(&str, bool)> = vec![("All", w.language.is_none())];
+        opts.extend(langs.iter().map(|l| (*l, w.language == Some(*l))));
+        if let Some(i) =
+            widgets::dropdown(ui, "np_lang", w.language.unwrap_or("All"), drop_w, &opts)
+        {
+            act(
+                cmds,
+                WizardAction::SetLanguage((i > 0).then(|| langs[i - 1])),
+            );
+        }
+    });
+    ui.add_space(24.0);
+
+    let mut list: Vec<Template> = new_project::generator_groups(w)
+        .into_iter()
+        .flat_map(|(_, v)| v)
+        .collect();
+    let empty_shown = w.visible_templates().contains(&Template::Empty);
+    if empty_shown {
+        list.push(Template::Empty);
     }
-    s.add_space(8.0);
-    s.spacing_mut().item_spacing.y = 1.0;
+    if list.is_empty() {
+        widgets::text(
+            ui,
+            "No templates match. Clear the search or pick another language.",
+            theme::ui_font(13.0),
+            theme::text_secondary(),
+        );
+        return;
+    }
+
+    let width = ui.available_width();
+    let cols = if width >= 3.0 * 260.0 + 2.0 * CARD_GAP {
+        3
+    } else if width >= 2.0 * 240.0 + CARD_GAP {
+        2
+    } else {
+        1
+    };
+    let card_w = (width - (cols - 1) as f32 * CARD_GAP) / cols as f32;
     egui::ScrollArea::vertical()
         .id_salt("np_templates")
         .auto_shrink([false, false])
-        .show(&mut s, |ui| {
-            let empty = w.spec.template == Template::Empty && !w.generic;
-            if w.filter.trim().is_empty() {
-                let r = side_row(
-                    ui,
-                    "np_new",
-                    icons::FileIcon::Ui(Icon::FolderOpen),
-                    "New Project",
-                    w.generic,
-                    0.0,
-                );
-                if r.clicked() {
-                    act(cmds, WizardAction::SelectNewProject);
-                }
-                if r.double_clicked() {
-                    act(cmds, WizardAction::Next);
-                }
-                let r = side_row(
-                    ui,
-                    "np_empty",
-                    icons::FileIcon::Ui(Icon::Folder),
-                    "Empty Project",
-                    empty,
-                    0.0,
-                );
-                if r.clicked() {
-                    act(cmds, WizardAction::SelectTemplate(Template::Empty));
-                }
-                if r.double_clicked() {
-                    act(cmds, WizardAction::Next);
-                }
-            }
-            group_header(ui, "GENERATORS");
-            let groups = new_project::generator_groups(w);
-            if groups.is_empty() {
-                widgets::text(
-                    ui,
-                    "No templates match.",
-                    theme::ui_font(13.0),
-                    theme::text_secondary(),
-                );
-            }
-            for (lang, list) in groups {
-                widgets::text(ui, lang, theme::ui_font(11.0), theme::text_secondary());
-                for t in list {
-                    let selected = !w.generic && w.spec.template == t;
-                    let r = side_row(ui, ("tpl", t), lang_icon(lang), t.title(), selected, 6.0);
+        .show(ui, |ui| {
+            for row in list.chunks(cols) {
+                let (line, _) = ui.allocate_exact_size(vec2(width, CARD_H), Sense::hover());
+                for (i, t) in row.iter().enumerate() {
+                    let rect = Rect::from_min_size(
+                        pos2(line.left() + i as f32 * (card_w + CARD_GAP), line.top()),
+                        vec2(card_w, CARD_H),
+                    );
+                    let r = template_card(ui, rect, *t, w.spec.template == *t);
                     if r.clicked() {
-                        act(cmds, WizardAction::SelectTemplate(t));
+                        act(cmds, WizardAction::SelectTemplate(*t));
                     }
                     if r.double_clicked() {
                         act(cmds, WizardAction::Next);
                     }
                 }
+                ui.add_space(CARD_GAP);
             }
         });
+}
 
-    let mut r = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(right)
-            .layout(Layout::top_down(Align::Min)),
+/// One template: title and its language and build system. The selected
+/// card has an accent border; Empty Project is dashed.
+fn template_card(ui: &mut Ui, rect: Rect, t: Template, selected: bool) -> egui::Response {
+    let resp = ui
+        .interact(rect, ui.scope_id().with(("np_card", t)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    let empty = t == Template::Empty;
+    let fill = if resp.hovered() && !selected {
+        theme::hover()
+    } else if empty {
+        theme::bg_bar()
+    } else {
+        theme::bg_card()
+    };
+    p.rect_filled(rect, 8.0, fill);
+    if selected {
+        p.rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(1.5, theme::accent()),
+            StrokeKind::Inside,
+        );
+    } else if empty {
+        let r = rect.shrink(0.5);
+        let pts = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        for seg in pts.windows(2) {
+            p.extend(egui::Shape::dashed_line(
+                seg,
+                Stroke::new(1.0, theme::border_button()),
+                5.0,
+                4.0,
+            ));
+        }
+    } else {
+        p.rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(1.0, theme::border_button()),
+            StrokeKind::Inside,
+        );
+    }
+    let (title, sub) = if empty {
+        ("Empty Project", "No template, pick a language later")
+    } else {
+        (t.title(), t.subtitle())
+    };
+    let clip = p.with_clip_rect(rect.shrink(1.0).intersect(p.clip_rect()));
+    clip.text(
+        pos2(rect.left() + 20.0, rect.center().y - 11.0),
+        Align2::LEFT_CENTER,
+        title,
+        theme::semibold(15.0),
+        theme::text_emphasis(),
     );
-    overview(&mut r, w, cmds);
+    clip.text(
+        pos2(rect.left() + 20.0, rect.center().y + 13.0),
+        Align2::LEFT_CENTER,
+        sub,
+        theme::ui_font(13.0),
+        theme::text_secondary(),
+    );
+    resp
 }
 
 /// Language buttons (IDEA's segmented "Language:" row).
@@ -431,7 +443,7 @@ fn seg_button(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
         Stroke::new(
             1.0,
             if on {
-                theme::ACCENT
+                theme::accent()
             } else {
                 theme::border_button()
             },
@@ -452,74 +464,6 @@ fn edition_languages() -> Vec<&'static str> {
     v.sort_unstable_by_key(|l| l.to_lowercase());
     v.dedup();
     v
-}
-
-fn overview(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
-    let t = w.spec.template;
-    ui.spacing_mut().item_spacing.y = 6.0;
-    let (title, sub) = if w.generic {
-        (
-            "New Project".to_owned(),
-            "A project in the standard layout of a language. Pick the build system and JDK next."
-                .to_owned(),
-        )
-    } else if t == Template::Empty {
-        (
-            "Empty Project".to_owned(),
-            "src/, tests/, docs/ and a run configuration for any language.".to_owned(),
-        )
-    } else {
-        (t.title().to_owned(), t.subtitle().to_owned())
-    };
-    widgets::text(ui, title, theme::semibold(18.0), theme::text_emphasis());
-    widgets::text(ui, sub, theme::ui_font(13.0), theme::text_secondary());
-    ui.add_space(10.0);
-    if w.generic {
-        widgets::field_label(ui, "Language");
-        let langs = new_project::new_project_languages();
-        chip_row(
-            ui,
-            &langs,
-            |l| l == t.language(),
-            |l| act(cmds, WizardAction::PickLanguage(l)),
-        );
-        ui.add_space(6.0);
-    } else if t == Template::Empty {
-        widgets::field_label(ui, "Language");
-        let langs = edition_languages();
-        let current = w.spec.language.map(|l| l.display_name());
-        chip_row(
-            ui,
-            &langs,
-            |l| current == Some(l),
-            |l| act(cmds, WizardAction::SetEmptyLanguage(Some(l))),
-        );
-        ui.add_space(6.0);
-    }
-    let facts = [
-        ("Template", t.title().to_owned()),
-        ("Build", t.build_options().join(" · ")),
-        (
-            "Tests",
-            if t.has_tests() {
-                "sample tests available".to_owned()
-            } else {
-                "none".to_owned()
-            },
-        ),
-    ];
-    egui::Grid::new("np_facts")
-        .spacing(vec2(14.0, 4.0))
-        .show(ui, |ui| {
-            for (k, v) in facts {
-                widgets::text(ui, k, theme::ui_font(12.0), theme::text_dim());
-                widgets::text(ui, v, theme::ui_font(12.0), theme::text());
-                ui.end_row();
-            }
-        });
-    ui.add_space(10.0);
-    widgets::text(ui, "Files", theme::semibold(13.0), theme::text_emphasis());
-    file_tree(ui, &w.spec, "np_tree_1");
 }
 
 /// The preview: every file the project gets, as the Project tree shows it.
@@ -964,7 +908,7 @@ fn progress(ui: &mut Ui, w: &WizardState) {
             if failed {
                 theme::error()
             } else {
-                theme::ACCENT
+                theme::accent()
             },
         );
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -972,7 +916,7 @@ fn progress(ui: &mut Ui, w: &WizardState) {
         for p in &w.progress[skip..] {
             let (mark, color, suffix) = match p.state {
                 ProgressState::Done => ("✓", theme::success(), ""),
-                ProgressState::Running => ("●", theme::ACCENT, "…"),
+                ProgressState::Running => ("●", theme::accent(), "…"),
                 ProgressState::Failed => ("✗", theme::error(), ""),
             };
             ui.add(

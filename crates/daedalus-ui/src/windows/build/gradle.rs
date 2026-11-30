@@ -33,7 +33,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         "Gradle",
         theme::semibold(13.0),
-        theme::ACCENT,
+        theme::accent(),
     );
     let Some(info) = &g.info else {
         let msg = if state.project.root.is_none() {
@@ -116,7 +116,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         None => "Not run yet".into(),
     };
     let dot = match (&state.run.status, ours) {
-        (RunStatus::Running, true) => theme::ACCENT,
+        (RunStatus::Running, true) => theme::accent(),
         (RunStatus::Finished { success: false, .. }, true) => theme::error(),
         (_, true) => theme::success(),
         _ => theme::text_dim(),
