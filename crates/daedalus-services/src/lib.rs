@@ -16,6 +16,7 @@ pub mod server_registry;
 pub mod settings;
 pub mod structure;
 pub mod terminal;
+pub mod toolchains;
 pub mod vcs;
 pub mod welcome;
 

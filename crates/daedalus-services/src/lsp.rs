@@ -1086,8 +1086,26 @@ fn extra_bin_dirs() -> Vec<PathBuf> {
 /// or file manager, the IDE does not get what `.bashrc` adds, so without
 /// this `cargo`, `go` or `node` would be "not found" in Run and Terminal.
 pub fn tool_path() -> &'static std::ffi::OsStr {
-    static PATH: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
-    PATH.get_or_init(|| {
+    if let Some(p) = *TOOL_PATH.read().unwrap_or_else(|e| e.into_inner()) {
+        return p;
+    }
+    let path: &'static std::ffi::OsStr = Box::leak(compute_tool_path().into_boxed_os_str());
+    *TOOL_PATH.write().unwrap_or_else(|e| e.into_inner()) = Some(path);
+    path
+}
+
+static TOOL_PATH: std::sync::RwLock<Option<&'static std::ffi::OsStr>> =
+    std::sync::RwLock::new(None);
+
+/// Recompute [`tool_path`] and the edition's child environment on next use,
+/// so a toolchain just installed into the vault is found without a restart.
+pub fn refresh_tool_path() {
+    crate::edition::refresh_child_env();
+    *TOOL_PATH.write().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn compute_tool_path() -> std::ffi::OsString {
+    {
         let own = std::env::var_os("PATH").unwrap_or_default();
         // The edition's vault bins come first, so its own toolchains win.
         let mut dirs: Vec<PathBuf> = crate::edition::current_child_env().1.clone();
@@ -1102,7 +1120,7 @@ pub fn tool_path() -> &'static std::ffi::OsStr {
             }
         }
         std::env::join_paths(dirs).unwrap_or(own)
-    })
+    }
 }
 
 /// A process for `program`, found and run with [`tool_path`].

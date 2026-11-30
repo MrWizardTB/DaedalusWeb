@@ -17,11 +17,12 @@ pub enum SettingsPage {
     LanguageServers,
     VersionControl,
     Tools,
+    Toolchains,
 }
 
 impl SettingsPage {
     /// Navigation order (children follow their parent).
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Appearance,
         Self::Keymap,
         Self::Editor,
@@ -29,6 +30,7 @@ impl SettingsPage {
         Self::Build,
         Self::Compiler,
         Self::Gradle,
+        Self::Toolchains,
         Self::Plugins,
         Self::LanguageServers,
         Self::VersionControl,
@@ -48,12 +50,13 @@ impl SettingsPage {
             Self::LanguageServers => "Language Servers",
             Self::VersionControl => "Version Control",
             Self::Tools => "Tools",
+            Self::Toolchains => "Toolchains",
         }
     }
 
     pub fn parent(self) -> Option<Self> {
         match self {
-            Self::Compiler | Self::Gradle => Some(Self::Build),
+            Self::Compiler | Self::Gradle | Self::Toolchains => Some(Self::Build),
             Self::FileTemplates => Some(Self::Editor),
             _ => None,
         }
@@ -135,6 +138,13 @@ pub static DEFS: &[SettingDef] = &[
     ),
     def!("editor.minimap", Editor, "Appearance", "Show minimap", Bool),
     def!(
+        "editor.font_size",
+        Editor,
+        "Appearance",
+        "Font size (px)",
+        Int { min: 9, max: 32 }
+    ),
+    def!(
         "editor.current_line",
         Editor,
         "Appearance",
@@ -146,6 +156,20 @@ pub static DEFS: &[SettingDef] = &[
         Editor,
         "Code Completion",
         "Show suggestions as you type",
+        Bool
+    ),
+    def!(
+        "editor.trim_trailing",
+        Editor,
+        "On Save",
+        "Remove trailing whitespace (not on the caret's line; kept in Markdown)",
+        Bool
+    ),
+    def!(
+        "editor.final_newline",
+        Editor,
+        "On Save",
+        "Ensure the file ends with a line break",
         Bool
     ),
     def!(
@@ -226,6 +250,9 @@ impl Config {
             "editor.minimap" => V::Bool(self.editor.show_minimap),
             "editor.current_line" => V::Bool(self.editor.highlight_current_line),
             "editor.auto_completion" => V::Bool(self.editor.auto_completion),
+            "editor.font_size" => V::Int(self.editor.font_size.into()),
+            "editor.trim_trailing" => V::Bool(self.editor.trim_trailing_whitespace),
+            "editor.final_newline" => V::Bool(self.editor.ensure_final_newline),
             "build.tool" => V::Choice(tool_index(self.build.tool)),
             "build.cargo_args" => V::Text(self.build.cargo_args.clone()),
             "gradle.wrapper" => V::Bool(self.build.gradle_use_wrapper),
@@ -236,6 +263,11 @@ impl Config {
             "tools.shell" => V::Text(self.tools.shell.clone()),
             _ => return None,
         })
+    }
+
+    /// Whether setting `id` still has its default value.
+    pub fn is_default(&self, id: &str) -> bool {
+        self.get(id) == Config::default().get(id)
     }
 
     /// Set a value; ints are clamped to the setting's range. Returns false for
@@ -271,6 +303,9 @@ impl Config {
             "editor.minimap" => self.editor.show_minimap = flag(&value),
             "editor.current_line" => self.editor.highlight_current_line = flag(&value),
             "editor.auto_completion" => self.editor.auto_completion = flag(&value),
+            "editor.font_size" => self.editor.font_size = int(&value),
+            "editor.trim_trailing" => self.editor.trim_trailing_whitespace = flag(&value),
+            "editor.final_newline" => self.editor.ensure_final_newline = flag(&value),
             "build.tool" => {
                 self.build.tool = [
                     BuildTool::Gradle,

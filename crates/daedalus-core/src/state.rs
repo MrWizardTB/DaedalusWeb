@@ -18,6 +18,7 @@ use crate::config::{Config, unix_now};
 use crate::file_ops;
 use crate::index::{ProjectIndex, SymbolKind};
 use crate::language::Language;
+use crate::lexical::Lexer;
 use crate::lsp::{Diagnostic, Severity};
 use crate::new_project::{self, Progress, ProgressState, WizardState};
 use crate::project::{NodeId, NodeKind, ProjectTree};
@@ -40,6 +41,8 @@ pub struct EditorTab {
     pub language: Language,
     /// Parse tree for highlighting; `None` for languages without a grammar.
     pub syntax: Option<Syntax>,
+    /// Keyword/string/comment colouring for languages without a grammar.
+    pub lexer: Option<Lexer>,
 }
 
 impl EditorTab {
@@ -57,12 +60,14 @@ impl EditorTab {
             }
         }
         let syntax = Syntax::new(language, &mut buffer);
+        let lexer = Lexer::new(language, &buffer);
         Self {
             title,
             path,
             buffer,
             language,
             syntax,
+            lexer,
         }
     }
 
@@ -135,7 +140,12 @@ impl EditorTab {
         match &mut self.syntax {
             Some(s) => s.update(&mut self.buffer),
             None => {
-                self.buffer.take_edits();
+                let edits = self.buffer.take_edits();
+                if let (Some(lexer), Some(row)) =
+                    (&mut self.lexer, edits.iter().map(|e| e.start.row).min())
+                {
+                    lexer.rescan(self.buffer.rope(), row);
+                }
             }
         }
     }
@@ -257,6 +267,13 @@ pub struct StructureUi {
     /// `None` until probed (once per session).
     pub sdks: Option<Vec<Sdk>>,
     pub probing: bool,
+    /// Toolchain being installed from the SDKs page, its progress lines and
+    /// the last install's result (text, ok).
+    pub installing: Option<crate::toolchains::Tool>,
+    pub install_log: Vec<String>,
+    pub install_result: Option<(String, bool)>,
+    /// Also put the vault on the user's shell PATH (off by default).
+    pub shell_path: bool,
     /// Result of the last Apply.
     pub message: Option<(String, bool)>,
 }
@@ -794,9 +811,16 @@ impl AppState {
     }
 
     fn save_tab(&mut self, i: usize) -> bool {
+        let ed = &self.config.editor;
+        let (trim, newline) = (ed.trim_trailing_whitespace, ed.ensure_final_newline);
         let Some(tab) = self.editors.get_mut(i) else {
             return false;
         };
+        // Two trailing spaces are a line break in Markdown: never strip them there.
+        let trim = trim && tab.language != Language::Markdown;
+        if (trim || newline) && tab.buffer.tidy_for_save(trim, newline) {
+            tab.sync_syntax();
+        }
         let title = tab.title.clone();
         match tab.save() {
             Ok(()) => {
@@ -1456,6 +1480,24 @@ impl AppState {
                 self.structure.sdks = Some(sdks);
                 self.structure.probing = false;
             }
+            Command::ToolchainProgress(line) => {
+                let log = &mut self.structure.install_log;
+                if log.len() >= 40 {
+                    log.remove(0);
+                }
+                log.push(line);
+            }
+            Command::ToolchainInstalled(result) => {
+                self.structure.installing = None;
+                self.structure.install_result = Some(match result {
+                    Ok(m) => (m, true),
+                    Err(e) => (e, false),
+                });
+                self.structure.sdks = None;
+                self.probe_sdks();
+                // Plugins that a toolchain provides change state too.
+                self.scan_plugins();
+            }
             // The app layer turns these into viewport commands.
             Command::ForceQuit
             | Command::PasteFromClipboard
@@ -1470,6 +1512,7 @@ impl AppState {
             | Command::CreateProject(_)
             | Command::OpenInNewWindow(_)
             | Command::ProbeSdks
+            | Command::InstallToolchain { .. }
             | Command::OpenExternally(_)
             | Command::VcsRefresh(_)
             | Command::DbLoad(_)
@@ -1904,6 +1947,19 @@ impl AppState {
             StructureAction::Page(p) => self.structure.page = p,
             StructureAction::SetName(n) => self.structure.name = n,
             StructureAction::SetLevel(l) => self.structure.level = l,
+            StructureAction::SetShellPath(on) => self.structure.shell_path = on,
+            StructureAction::EnsureSdks => self.probe_sdks(),
+            StructureAction::Install(tool) => {
+                if self.structure.installing.is_none() {
+                    self.structure.installing = Some(tool);
+                    self.structure.install_log.clear();
+                    self.structure.install_result = None;
+                    self.effects.push(Command::InstallToolchain {
+                        tool,
+                        shell_path: self.structure.shell_path,
+                    });
+                }
+            }
             StructureAction::Refresh => {
                 self.load_structure();
                 self.structure.sdks = None;
@@ -2445,6 +2501,7 @@ impl AppState {
             if lang != tab.language && lang != Language::PlainText {
                 tab.language = lang;
                 tab.syntax = Syntax::new(lang, &mut tab.buffer);
+                tab.lexer = Lexer::new(lang, &tab.buffer);
             }
             tab.path = Some(new);
         }

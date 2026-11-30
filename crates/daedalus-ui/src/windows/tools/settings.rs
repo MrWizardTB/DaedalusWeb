@@ -5,7 +5,7 @@
 //! the draft and persist it, Cancel discards it.
 
 use daedalus_core::settings::{self, SettingDef, SettingKind, SettingValue, SettingsPage};
-use daedalus_core::{AppState, Command, CommandBus, WindowId, config::Config};
+use daedalus_core::{AppState, Command, CommandBus, StructureAction, WindowId, config::Config};
 use egui::{Align, Align2, Id, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::actions;
@@ -47,7 +47,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             ScrollArea::vertical()
                 .auto_shrink(false)
                 .show(&mut content_ui, |ui| {
-                    page_content(ui, page, draft, &filter, bus)
+                    page_content(ui, page, draft, &filter, state, bus)
                 });
         },
         |ui| {
@@ -140,6 +140,7 @@ fn page_content(
     page: SettingsPage,
     draft: &Config,
     filter: &str,
+    state: &AppState,
     bus: &mut CommandBus,
 ) {
     let crumb = page.breadcrumb();
@@ -180,11 +181,52 @@ fn page_content(
                 theme::TEXT,
             );
         }
+        SettingsPage::Toolchains => {
+            if state.structure.sdks.is_none() && !state.structure.probing {
+                bus.push(Command::Structure(StructureAction::EnsureSdks));
+            }
+            if daedalus_core::toolchains::available().is_empty() {
+                widgets::text(
+                    ui,
+                    "This edition has no one-click toolchain installs yet; it uses the compilers already on PATH.",
+                    theme::ui_font(13.0),
+                    theme::TEXT,
+                );
+            }
+            crate::windows::project::project_structure::install_section(ui, state, &mut |c| {
+                bus.push(c)
+            });
+            if widgets::button(ui, ButtonKind::Secondary, "Refresh").clicked() {
+                bus.push(Command::Structure(StructureAction::Refresh));
+            }
+        }
         _ => generic_page(ui, page, draft, bus),
     }
 }
 
 fn generic_page(ui: &mut Ui, page: SettingsPage, draft: &Config, bus: &mut CommandBus) {
+    let changed: Vec<&'static SettingDef> = settings::page_defs(page)
+        .filter(|d| !draft.is_default(d.id))
+        .collect();
+    if !changed.is_empty() {
+        ui.horizontal(|ui| {
+            widgets::text(
+                ui,
+                format!("{} changed from default (●)", changed.len()),
+                theme::ui_font(12.0),
+                theme::TEXT_SECONDARY,
+            );
+            if widgets::button(ui, ButtonKind::Secondary, "Reset page to defaults").clicked() {
+                let defaults = Config::default();
+                for d in &changed {
+                    if let Some(value) = defaults.get(d.id) {
+                        bus.push(Command::SetSetting { id: d.id, value });
+                    }
+                }
+            }
+        });
+        ui.add_space(12.0);
+    }
     let mut group = "";
     for d in settings::page_defs(page) {
         if d.group != group {
@@ -194,7 +236,12 @@ fn generic_page(ui: &mut Ui, page: SettingsPage, draft: &Config, bus: &mut Comma
             group = d.group;
             label(ui, group);
         }
-        setting_row(ui, d, draft, bus);
+        ui.horizontal(|ui| {
+            // ● marks a setting that differs from its default.
+            let dot = if draft.is_default(d.id) { " " } else { "●" };
+            widgets::text(ui, dot, theme::ui_font(10.0), theme::ACCENT);
+            ui.vertical(|ui| setting_row(ui, d, draft, bus));
+        });
         ui.add_space(10.0);
     }
 }

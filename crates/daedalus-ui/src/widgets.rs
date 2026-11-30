@@ -42,6 +42,18 @@ pub fn icon_toggle(
     resp.on_hover_text(tooltip)
 }
 
+fn pill_outer_width(text_w: f32, lead_w: f32, min_width: f32) -> f32 {
+    (10.0 + lead_w + text_w + 8.0 + 10.0 + 10.0).max(min_width)
+}
+
+/// Width [`pill`] takes for `text` (with a lead mark when `lead`).
+pub fn pill_width(ui: &Ui, text: &str, lead: bool, min_width: f32) -> f32 {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.into(), theme::ui_font(13.0), theme::TEXT_EMPHASIS);
+    pill_outer_width(galley.size().x, if lead { 14.0 } else { 0.0 }, min_width)
+}
+
 /// Rounded pill on the title bar: `● labyrinth-core v`.
 pub fn pill(ui: &mut Ui, text: &str, lead: Option<PillLead>, min_width: f32) -> Response {
     let font = theme::ui_font(13.0);
@@ -49,7 +61,7 @@ pub fn pill(ui: &mut Ui, text: &str, lead: Option<PillLead>, min_width: f32) -> 
         .painter()
         .layout_no_wrap(text.into(), font, theme::TEXT_EMPHASIS);
     let lead_w = if lead.is_some() { 14.0 } else { 0.0 };
-    let w = (10.0 + lead_w + galley.size().x + 8.0 + 10.0 + 10.0).max(min_width);
+    let w = pill_outer_width(galley.size().x, lead_w, min_width);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();

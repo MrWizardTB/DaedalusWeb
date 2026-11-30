@@ -579,6 +579,59 @@ impl TextBuffer {
         });
     }
 
+    /// Save-time cleanup as one undo step: strip trailing spaces and tabs
+    /// (not on the caret's line, so typing there is undisturbed) and end the
+    /// text with a line break. Returns whether anything changed.
+    pub fn tidy_for_save(&mut self, trim: bool, final_newline: bool) -> bool {
+        let caret_line = self.rope.char_to_line(self.cursor.min(self.len_chars()));
+        let mut cuts: Vec<Range<usize>> = Vec::new();
+        if trim {
+            for l in 0..self.rope.len_lines() {
+                if l == caret_line {
+                    continue;
+                }
+                let line = self.rope.line(l);
+                let start = self.rope.line_to_char(l);
+                let mut end = line.len_chars();
+                while end > 0 && matches!(line.char(end - 1), '\n' | '\r') {
+                    end -= 1;
+                }
+                let mut s = end;
+                while s > 0 && matches!(line.char(s - 1), ' ' | '\t') {
+                    s -= 1;
+                }
+                if s < end {
+                    cuts.push(start + s..start + end);
+                }
+            }
+        }
+        let n = self.len_chars();
+        let add_nl = final_newline && n > 0 && self.rope.char(n - 1) != '\n';
+        if cuts.is_empty() && !add_nl {
+            return false;
+        }
+        let shift = |pos: usize| -> usize {
+            pos - cuts
+                .iter()
+                .filter(|r| r.end <= pos)
+                .map(|r| r.end - r.start)
+                .sum::<usize>()
+        };
+        let (cursor, anchor) = (shift(self.cursor), self.anchor.map(shift));
+        self.transact(EditKind::Other, |b| {
+            for r in cuts.iter().rev() {
+                b.remove(r.clone());
+            }
+            if add_nl {
+                let end = b.len_chars();
+                b.insert(end, b.line_ending.as_str());
+            }
+            b.cursor = cursor.min(b.len_chars());
+            b.anchor = anchor.map(|a| a.min(b.len_chars()));
+        });
+        true
+    }
+
     /// Replace the selection (if any) with `text` and move the caret after it.
     pub fn insert_at_cursor(&mut self, text: &str) {
         let single = text.chars().count() == 1 && !text.contains('\n');
@@ -1127,6 +1180,18 @@ mod tests {
         b.set_cursor(1, false);
         b.toggle_block_comment("/*", "*/");
         assert_eq!((b.rope().to_string().as_str(), b.cursor()), ("x/**/", 3));
+    }
+
+    #[test]
+    fn tidy_for_save_trims_and_adds_newline_as_one_undo() {
+        let mut b = TextBuffer::from_text("a  \nb\t\nc ");
+        b.set_cursor(0, false);
+        assert!(b.tidy_for_save(true, true));
+        // The caret's line (0) keeps its spaces; the others are trimmed.
+        assert_eq!(b.rope().to_string(), "a  \nb\nc\n");
+        assert!(!b.tidy_for_save(true, true));
+        assert!(b.undo());
+        assert_eq!(b.rope().to_string(), "a  \nb\t\nc ");
     }
 }
 

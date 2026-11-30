@@ -344,6 +344,7 @@ fn sdks(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
         });
     });
     ui.add_space(8.0);
+    install_section(ui, state, &mut |c| cmds.push(c));
     match &st.sdks {
         None => {
             widgets::text(
@@ -370,4 +371,76 @@ fn sdks(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
             "No toolchains",
         ),
     }
+}
+
+/// SDKs › Install: the toolchains this edition can download into its own
+/// folder, with progress and the last result.
+pub(crate) fn install_section(ui: &mut Ui, state: &AppState, push: &mut dyn FnMut(Command)) {
+    use daedalus_core::toolchains;
+    let st = &state.structure;
+    let tools = toolchains::available();
+    if tools.is_empty() {
+        return;
+    }
+    let found = |name: &str| {
+        st.sdks
+            .as_ref()
+            .and_then(|l| l.iter().find(|s| s.name == name))
+            .is_some_and(|s| s.path.is_some())
+    };
+    widgets::text(
+        ui,
+        "Install into this edition (official downloads, SHA-256 checked)",
+        theme::ui_font(13.0),
+        theme::TEXT_SECONDARY,
+    );
+    ui.add_space(4.0);
+    let busy = st.installing.is_some();
+    for &tool in tools {
+        ui.horizontal(|ui| {
+            let have = tool.provides().iter().all(|n| found(n));
+            let status = if st.installing == Some(tool) {
+                ("installing…", theme::WARNING)
+            } else if have {
+                ("found", theme::SUCCESS)
+            } else {
+                ("missing", theme::TEXT_DIM)
+            };
+            widgets::text(ui, tool.label(), theme::ui_font(13.0), theme::TEXT_EMPHASIS);
+            widgets::text(ui, status.0, theme::ui_font(12.0), status.1);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(!busy && st.sdks.is_some(), |ui| {
+                    let label = if have { "Reinstall" } else { "Install" };
+                    let kind = if have {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Accent
+                    };
+                    if widgets::button(ui, kind, label).clicked() {
+                        push(Command::Structure(StructureAction::Install(tool)));
+                    }
+                });
+            });
+        });
+    }
+    ui.add_space(4.0);
+    if widgets::checkbox(
+        ui,
+        st.shell_path,
+        "Also add to my shell PATH (~/.profile) so my own terminals find it",
+    )
+    .clicked()
+    {
+        push(Command::Structure(StructureAction::SetShellPath(
+            !st.shell_path,
+        )));
+    }
+    for line in st.install_log.iter().rev().take(3).rev() {
+        widgets::text(ui, line, theme::mono(12.0), theme::TEXT_DIM);
+    }
+    if let Some((msg, ok)) = &st.install_result {
+        let color = if *ok { theme::SUCCESS } else { theme::ERROR };
+        widgets::text(ui, msg, theme::ui_font(12.0), color);
+    }
+    ui.add_space(10.0);
 }

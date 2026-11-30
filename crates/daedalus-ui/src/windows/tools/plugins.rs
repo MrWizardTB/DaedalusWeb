@@ -6,7 +6,7 @@
 use daedalus_core::plugins::{
     Detected, PluginCategory, PluginDef, PluginTab, PluginsView, Probe, catalog,
 };
-use daedalus_core::{AppState, Command, CommandBus, PluginAction, WindowId};
+use daedalus_core::{AppState, Command, CommandBus, PluginAction, StructureAction, WindowId};
 use egui::{Align, Align2, Color32, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::icons::{self, FileIcon, Icon};
@@ -41,7 +41,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
         header_row(ui, header, view, &mut cmds);
         categories(ui, nav, view, &mut cmds);
         plugin_list(ui, list, state, &mut cmds);
-        footer_row(ui, footer, view);
+        footer_row(ui, footer, state);
     });
     if r.dismissed {
         cmds.push(Command::CloseWindow(WindowId::Plugins));
@@ -226,6 +226,43 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
         None => {
             widgets::text(&mut b, "Checking…", theme::ui_font(12.0), theme::TEXT_DIM);
         }
+        Some(Detected::Missing)
+            if let Some(tool) = daedalus_core::plugins::toolchain_for(def)
+                .or_else(|| missing_prerequisite(def, view)) =>
+        {
+            // One click: the official toolchain into this edition (no sudo).
+            let installing = state.structure.installing;
+            if installing == Some(tool) {
+                widgets::text(&mut b, "Installing…", theme::ui_font(12.0), theme::WARNING);
+            } else {
+                let own = daedalus_core::plugins::toolchain_for(def) == Some(tool);
+                let label = if own {
+                    "Install".to_owned()
+                } else {
+                    format!("Install {} first", tool.short())
+                };
+                b.add_enabled_ui(installing.is_none(), |b| {
+                    if widgets::button_sized(b, ButtonKind::Accent, &label, None, 28.0)
+                        .on_hover_text(format!(
+                            "Download {} into this edition (official release, SHA-256 checked, no sudo)",
+                            tool.label()
+                        ))
+                        .clicked()
+                    {
+                        cmds.push(Command::Structure(StructureAction::Install(tool)));
+                    }
+                });
+            }
+            if !def.install.is_empty()
+                && widgets::button_sized(&mut b, ButtonKind::Secondary, "Copy", None, 28.0)
+                    .on_hover_text(def.install)
+                    .clicked()
+            {
+                cmds.push(Command::Plugin(PluginAction::CopyInstall(
+                    def.id.to_owned(),
+                )));
+            }
+        }
         Some(Detected::Missing) => {
             if def.install.is_empty() {
                 if widgets::button_sized(&mut b, ButtonKind::Secondary, "Copy steps", None, 28.0)
@@ -327,6 +364,15 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
     );
 }
 
+/// The toolchain this plugin's install command needs, when it is missing.
+fn missing_prerequisite(
+    def: &PluginDef,
+    view: &PluginsView,
+) -> Option<daedalus_core::toolchains::Tool> {
+    let (tool, plugin) = daedalus_core::plugins::prerequisite(def)?;
+    matches!(view.status(plugin), Some(Detected::Missing)).then_some(tool)
+}
+
 fn meta_line(def: &PluginDef, status: Option<&Detected>, enabled: bool) -> (String, Color32) {
     match status {
         None => ("…".into(), theme::TEXT_DIM),
@@ -361,21 +407,41 @@ fn lsp_phase<'a>(
     }
 }
 
-fn footer_row(ui: &mut Ui, rect: Rect, view: &PluginsView) {
-    let text = match &view.detected {
-        _ if view.scanning => "Scanning PATH and toolchain directories…".to_owned(),
-        None => String::new(),
-        Some(_) => format!(
-            "{} of {} installed · Daedalus never downloads language servers (Daedalus Basic is built in); install commands are typed into a Terminal tab for you to run",
-            view.count(PluginTab::Installed),
-            catalog().len()
+fn footer_row(ui: &mut Ui, rect: Rect, state: &AppState) {
+    let view = &state.plugins;
+    let st = &state.structure;
+    let (text, color) = match (&st.installing, &st.install_result) {
+        (Some(t), _) => (
+            format!(
+                "Installing {}… {}",
+                t.short(),
+                st.install_log.last().map(String::as_str).unwrap_or("")
+            ),
+            theme::WARNING,
         ),
+        (None, Some((msg, ok))) if !view.scanning => (
+            msg.lines().next().unwrap_or("").to_owned(),
+            if *ok { theme::SUCCESS } else { theme::ERROR },
+        ),
+        _ => (footer_text(view), theme::TEXT_SECONDARY),
     };
     ui.painter().text(
         pos2(rect.left() + 16.0, rect.center().y),
         Align2::LEFT_CENTER,
         widgets::elide(ui, &text, theme::ui_font(12.0), rect.width() - 32.0),
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        color,
     );
+}
+
+fn footer_text(view: &PluginsView) -> String {
+    match &view.detected {
+        _ if view.scanning => "Scanning PATH and toolchain directories…".to_owned(),
+        None => String::new(),
+        Some(_) => format!(
+            "{} of {} installed · Daedalus never downloads language servers (their commands are typed into a Terminal tab for you to run); toolchains install in one click, official and SHA-256 checked",
+            view.count(PluginTab::Installed),
+            catalog().len()
+        ),
+    }
 }

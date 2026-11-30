@@ -17,6 +17,7 @@ use crate::run::{Launch, OutputStream, RunConfig, RunKind};
 use crate::settings::{SettingValue, SettingsPage};
 use crate::state::ProblemsScope;
 use crate::structure::Sdk;
+use crate::toolchains::Tool;
 
 /// Every window in the IDE, apart from the main window itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -517,6 +518,12 @@ pub enum StructureAction {
     Apply,
     /// Close the dialog and open the build file in the editor.
     OpenBuildFile,
+    /// SDKs › Install: download `Tool` into the edition's toolchains folder.
+    Install(Tool),
+    /// SDKs › "Also add to my shell PATH" switch.
+    SetShellPath(bool),
+    /// Probe the SDKs once if not done yet (Settings › Toolchains).
+    EnsureSdks,
 }
 
 /// Text-editing actions applied to the active editor.
@@ -867,6 +874,14 @@ pub enum Command {
     /// Look up toolchains on PATH (effect for the app layer, on a thread).
     ProbeSdks,
     SdksProbed(Vec<Sdk>),
+    /// Install a toolchain into the vault (effect for the app layer, on a
+    /// thread); `shell_path` also adds the vault to the user's shell profile.
+    InstallToolchain {
+        tool: Tool,
+        shell_path: bool,
+    },
+    ToolchainProgress(String),
+    ToolchainInstalled(Result<String, String>),
     // Misc
     ToggleMinimap,
 }

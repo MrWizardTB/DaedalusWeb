@@ -193,7 +193,7 @@ impl Dirs {
 
 /// Tool homes that move into the vault when `toolchains/<dir>` exists.
 /// (variable, folder under `toolchains/`, its bin folder or "" for none)
-const VAULT_HOMES: &[(&str, &str, &str)] = &[
+pub const VAULT_HOMES: &[(&str, &str, &str)] = &[
     ("CARGO_HOME", "cargo", "bin"),
     ("RUSTUP_HOME", "rustup", ""),
     ("JAVA_HOME", "jdk", "bin"),
@@ -256,13 +256,26 @@ pub fn child_env(
     (vars, bins)
 }
 
-/// [`child_env`] for this binary, computed once.
+static CHILD_ENV: std::sync::RwLock<Option<&'static ChildEnv>> = std::sync::RwLock::new(None);
+
+/// [`child_env`] for this binary, computed once (again after
+/// [`refresh_child_env`]).
 pub fn current_child_env() -> &'static ChildEnv {
-    static ENV: std::sync::OnceLock<ChildEnv> = std::sync::OnceLock::new();
-    ENV.get_or_init(|| match Dirs::current() {
+    if let Some(env) = *CHILD_ENV.read().unwrap_or_else(|e| e.into_inner()) {
+        return env;
+    }
+    let env: &'static ChildEnv = Box::leak(Box::new(match Dirs::current() {
         Some(d) => child_env(current(), &d, &|p| p.is_dir()),
         None => (Vec::new(), Vec::new()),
-    })
+    }));
+    *CHILD_ENV.write().unwrap_or_else(|e| e.into_inner()) = Some(env);
+    env
+}
+
+/// Recompute [`current_child_env`] on next use, after a toolchain was
+/// installed into the vault (a few hundred bytes leak per call; rare).
+pub fn refresh_child_env() {
+    *CHILD_ENV.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 // ---- 4: project files ----------------------------------------------------------

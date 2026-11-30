@@ -511,6 +511,29 @@ impl DaedalusApp {
                     self.bus.push(Command::SdksProbed(Vec::new()));
                 }
             }
+            Command::InstallToolchain { tool, shell_path } => {
+                let started = self.spawn_job(ctx, "toolchain", move |send| {
+                    use daedalus_core::toolchains;
+                    let progress = |m: &str| send(Command::ToolchainProgress(m.to_owned()));
+                    let mut result =
+                        toolchains::vault().and_then(|v| toolchains::install(tool, &v, &progress));
+                    if result.is_ok() {
+                        daedalus_core::lsp::refresh_tool_path();
+                        if shell_path {
+                            result = result.map(|m| match toolchains::add_to_shell_path() {
+                                Ok(f) => {
+                                    format!("{m}. Added to {} (open a new terminal).", f.display())
+                                }
+                                Err(e) => format!("{m}. Shell PATH not changed: {e}"),
+                            });
+                        }
+                    }
+                    send(Command::ToolchainInstalled(result));
+                });
+                if let Err(e) = started {
+                    self.bus.push(Command::ToolchainInstalled(Err(e)));
+                }
+            }
             Command::StartLanguageServer { language, root } => {
                 if self.lsp.contains_key(&language) {
                     return;

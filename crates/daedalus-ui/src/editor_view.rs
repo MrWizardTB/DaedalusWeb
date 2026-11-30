@@ -18,7 +18,7 @@ use egui::{
 use ropey::RopeSlice;
 
 use crate::icons::{self, Icon};
-use crate::theme::{self, EDITOR_FONT_SIZE as FONT_SIZE, EDITOR_LINE_HEIGHT as LH};
+use crate::theme::{self, editor_font_size as font_size, editor_line_height as lh};
 
 const PAD_TOP: f32 = 12.0;
 const PAD_LEFT: f32 = 16.0;
@@ -34,6 +34,7 @@ const BRACKET_BORDER: Color32 = Color32::from_rgb(0x5A, 0x6E, 0x82);
 const PAUSED_LINE: Color32 = Color32::from_rgb(0x2D, 0x43, 0x5E);
 
 pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
+    theme::set_editor_font_size(state.config.editor.font_size);
     tab_strip(ui, state, bus);
     let Some(active) = state.active_editor else {
         empty_editor(ui, bus);
@@ -396,7 +397,7 @@ fn code_area(
     let buf = &tab.buffer;
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, Sense::hover());
-    let font = theme::mono(FONT_SIZE);
+    let font = theme::mono(font_size());
     let cw = ui.fonts_mut(|f| f.glyph_width(&font, 'M'));
     let lines = buf.len_lines();
 
@@ -458,7 +459,7 @@ fn code_area(
     let out = sa.show_viewport(&mut text_ui, |ui, viewport| {
         let content = vec2(
             PAD_LEFT + cache.max_visual_cols as f32 * cw + 64.0,
-            PAD_TOP + lines as f32 * LH + text_rect.height() * 0.5,
+            PAD_TOP + lines as f32 * lh() + text_rect.height() * 0.5,
         );
         let origin = ui.min_rect().min;
         let content_rect = Rect::from_min_size(origin, content);
@@ -502,9 +503,9 @@ fn code_area(
         }
         let painter = ui.painter();
 
-        let first = (((viewport.top() - PAD_TOP) / LH).floor().max(0.0)) as usize;
-        let last = ((((viewport.bottom() - PAD_TOP) / LH).ceil()) as usize + 1).min(lines);
-        let line_top = |l: usize| origin.y + PAD_TOP + l as f32 * LH;
+        let first = (((viewport.top() - PAD_TOP) / lh()).floor().max(0.0)) as usize;
+        let last = ((((viewport.bottom() - PAD_TOP) / lh()).ceil()) as usize + 1).min(lines);
+        let line_top = |l: usize| origin.y + PAD_TOP + l as f32 * lh();
         let full_w = content.x.max(viewport.width() + viewport.left());
 
         // Line the debugger stopped on.
@@ -512,7 +513,7 @@ fn code_area(
             && (first..last).contains(&(pl - 1))
         {
             painter.rect_filled(
-                Rect::from_min_size(pos2(origin.x, line_top(pl - 1)), vec2(full_w, LH)),
+                Rect::from_min_size(pos2(origin.x, line_top(pl - 1)), vec2(full_w, lh())),
                 0.0,
                 PAUSED_LINE,
             );
@@ -520,7 +521,7 @@ fn code_area(
         // Current line.
         if current_line && (first..last).contains(&cursor.line) {
             painter.rect_filled(
-                Rect::from_min_size(pos2(origin.x, line_top(cursor.line)), vec2(full_w, LH)),
+                Rect::from_min_size(pos2(origin.x, line_top(cursor.line)), vec2(full_w, lh())),
                 0.0,
                 CURRENT_LINE,
             );
@@ -546,7 +547,7 @@ fn code_area(
                 painter.rect_filled(
                     Rect::from_min_max(
                         pos2(origin.x + PAD_LEFT + x0, line_top(l)),
-                        pos2(origin.x + PAD_LEFT + x1, line_top(l) + LH),
+                        pos2(origin.x + PAD_LEFT + x1, line_top(l) + lh()),
                     ),
                     0.0,
                     theme::SELECTION,
@@ -604,7 +605,7 @@ fn code_area(
                 let x = (origin.x + PAD_LEFT + col as f32 * cw).round() + 0.5;
                 painter.vline(
                     x,
-                    line_top(l)..=line_top(l) + LH,
+                    line_top(l)..=line_top(l) + lh(),
                     Stroke::new(1.0, INDENT_GUIDE),
                 );
             }
@@ -619,18 +620,19 @@ fn code_area(
                 }
                 let content = buf.line_content(lc.line);
                 let x = origin.x + PAD_LEFT + visual_col(content, lc.col) as f32 * cw;
-                let r = Rect::from_min_size(pos2(x, line_top(lc.line) + 1.0), vec2(cw, LH - 2.0));
+                let r = Rect::from_min_size(pos2(x, line_top(lc.line) + 1.0), vec2(cw, lh() - 2.0));
                 painter.rect_filled(r, 2.0, BRACKET_BG);
                 painter.rect_stroke(r, 2.0, Stroke::new(1.0, BRACKET_BORDER), StrokeKind::Inside);
             }
         }
 
         // Text.
-        let baseline_off = (LH - FONT_SIZE * 1.25) / 2.0;
-        let highlights = tab
-            .syntax
-            .as_ref()
-            .map(|s| s.highlight_lines(buf, first..last));
+        let baseline_off = (lh() - font_size() * 1.25) / 2.0;
+        let highlights = match (&tab.syntax, &tab.lexer) {
+            (Some(s), _) => Some(s.highlight_lines(buf, first..last)),
+            (None, Some(l)) => Some(l.highlight_lines(buf, first..last)),
+            (None, None) => None,
+        };
         for l in first..last {
             let hl = highlights.as_ref().map(|h| h[l - first].as_slice());
             let job = line_job(buf.line_content(l), hl, &font);
@@ -660,7 +662,7 @@ fn code_area(
             let x0 = origin.x + PAD_LEFT + visual_col(content, c0) as f32 * cw;
             let x1 = origin.x + PAD_LEFT + visual_col(content, c1) as f32 * cw;
             let x1 = x1.max(x0 + cw);
-            let y = line_top(d.line) + LH - 3.0;
+            let y = line_top(d.line) + lh() - 3.0;
             squiggle(
                 painter,
                 x0,
@@ -668,8 +670,10 @@ fn code_area(
                 y,
                 crate::windows::problems::severity_color(d.severity),
             );
-            let band =
-                Rect::from_min_max(pos2(x0, line_top(d.line)), pos2(x1, line_top(d.line) + LH));
+            let band = Rect::from_min_max(
+                pos2(x0, line_top(d.line)),
+                pos2(x1, line_top(d.line) + lh()),
+            );
             if hover.is_some_and(|p| band.contains(p)) {
                 hovered.push(d);
             }
@@ -698,7 +702,8 @@ fn code_area(
         // Caret.
         let caret_x =
             origin.x + PAD_LEFT + visual_col(buf.line_content(cursor.line), cursor.col) as f32 * cw;
-        let caret = Rect::from_min_size(pos2(caret_x - 1.0, line_top(cursor.line)), vec2(2.0, LH));
+        let caret =
+            Rect::from_min_size(pos2(caret_x - 1.0, line_top(cursor.line)), vec2(2.0, lh()));
         let blink_on = ui.input(|i| (i.time * 1.6).fract() < 0.6);
         if resp.has_focus() && blink_on || !resp.has_focus() && take_focus {
             painter.rect_filled(caret, 0.0, theme::TEXT_EMPHASIS);
@@ -708,7 +713,7 @@ fn code_area(
                 .request_repaint_after(std::time::Duration::from_millis(300));
         }
         if cursor_moved {
-            ui.scroll_to_rect(caret.expand2(vec2(cw * 4.0, LH)), None);
+            ui.scroll_to_rect(caret.expand2(vec2(cw * 4.0, lh())), None);
         }
 
         // Mouse → caret.
@@ -737,7 +742,7 @@ fn code_area(
         match resp.hover_pos() {
             Some(pos) if ui.input(|i| i.pointer.time_since_last_movement()) > 0.45 => {
                 let rel = pos - origin;
-                let line = ((rel.y - PAD_TOP) / LH).floor();
+                let line = ((rel.y - PAD_TOP) / lh()).floor();
                 let in_text = line >= 0.0
                     && (line as usize) < lines
                     && rel.x - PAD_LEFT
@@ -783,8 +788,8 @@ fn code_area(
         gutter.y_range(),
         Stroke::new(1.0, theme::BG_BAR),
     );
-    let first = ((offset_y - PAD_TOP) / LH).floor().max(0.0) as usize;
-    let visible = (area.height() / LH).ceil() as usize + 2;
+    let first = ((offset_y - PAD_TOP) / lh()).floor().max(0.0) as usize;
+    let visible = (area.height() / lh()).ceil() as usize + 2;
     let marks = tab
         .path
         .as_deref()
@@ -798,7 +803,7 @@ fn code_area(
     let paused = tab.path.as_deref().and_then(|p| state.paused_line(p));
     // Clicking the gutter toggles a breakpoint on that line.
     let gresp = ui.interact(gutter, Id::unique(("gutter", tab_index)), Sense::click());
-    let line_at = |y: f32| ((y - gutter.top() - PAD_TOP + offset_y) / LH).floor();
+    let line_at = |y: f32| ((y - gutter.top() - PAD_TOP + offset_y) / lh()).floor();
     if let Some(path) = &tab.path
         && let Some(pos) = gresp.interact_pointer_pos()
         && gresp.clicked()
@@ -821,7 +826,7 @@ fn code_area(
     let gresp = gresp.on_hover_text_at_pointer("Click to toggle a breakpoint");
     let _ = gresp;
     for l in first..(first + visible).min(lines) {
-        let y = gutter.top() + PAD_TOP + l as f32 * LH - offset_y + LH / 2.0;
+        let y = gutter.top() + PAD_TOP + l as f32 * lh() - offset_y + lh() / 2.0;
         // Breakpoint: red dot (hollow when disabled, dim if not verified).
         let bp_center = pos2(gutter.left() + 11.0, y);
         if let Some((_, enabled, verified)) = breaks.iter().find(|(bl, _, _)| *bl == l + 1) {
@@ -1337,7 +1342,7 @@ fn visual_col(line: RopeSlice<'_>, col: usize) -> usize {
 
 /// Char index for a point relative to the content origin.
 fn pos_to_char(buf: &TextBuffer, rel: egui::Vec2, cw: f32) -> usize {
-    let line = (((rel.y - PAD_TOP) / LH).floor().max(0.0) as usize).min(buf.len_lines() - 1);
+    let line = (((rel.y - PAD_TOP) / lh()).floor().max(0.0) as usize).min(buf.len_lines() - 1);
     let target = ((rel.x - PAD_LEFT) / cw).round().max(0.0) as usize;
     let content = buf.line_content(line);
     let mut v = 0;
@@ -1420,7 +1425,7 @@ fn minimap_ui(
     }
 
     // Viewport indicator: minimap px per document px.
-    let scale = rh / LH;
+    let scale = rh / lh();
     // Problem markers on the right edge.
     for d in diags {
         let y = inner.top() + d.line as f32 * rh;
@@ -1432,7 +1437,7 @@ fn minimap_ui(
             );
         }
     }
-    let doc_h = PAD_TOP + lines as f32 * LH;
+    let doc_h = PAD_TOP + lines as f32 * lh();
     let top = inner.top() + offset_y * scale;
     let h = (viewport_h * scale).max(12.0);
     let indicator = Rect::from_min_size(pos2(rect.left() + 4.0, top), vec2(rect.width() - 8.0, h));
@@ -1474,7 +1479,7 @@ mod tests {
         let at = |line: f32, x_cols: f32| {
             pos_to_char(
                 &b,
-                vec2(PAD_LEFT + x_cols * cw, PAD_TOP + line * LH + 2.0),
+                vec2(PAD_LEFT + x_cols * cw, PAD_TOP + line * lh() + 2.0),
                 cw,
             )
         };

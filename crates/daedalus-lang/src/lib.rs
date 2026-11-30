@@ -11,6 +11,7 @@ pub mod file_templates;
 pub mod index;
 pub mod intellisense;
 pub mod language;
+pub mod lexical;
 pub mod ls_nav;
 pub mod more_languages;
 pub mod outline;

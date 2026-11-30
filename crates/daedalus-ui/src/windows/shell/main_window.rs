@@ -186,9 +186,20 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     } else {
         &state.project.name
     };
-    if widgets::pill(ui, name, Some(PillLead::Dot(theme::ACCENT)), 0.0)
-        .on_hover_text("Switch project")
-        .clicked()
+    // The right-hand group (run configuration, Run, Debug, Search) is laid
+    // out right to left, so on a narrow window it would draw over the menus
+    // and the project pill: drop the pills that do not fit, project first.
+    let gap = ui.spacing().item_spacing.x;
+    let icons_w = 3.0 * (28.0 + gap);
+    let run_w = widgets::pill_width(ui, &state.run.config_name, true, 120.0) + gap;
+    let project_w = widgets::pill_width(ui, name, true, 0.0) + gap;
+    let avail = ui.available_width();
+    let show_project = avail >= project_w + run_w + icons_w;
+    let show_run = avail >= run_w + icons_w;
+    if show_project
+        && widgets::pill(ui, name, Some(PillLead::Dot(theme::ACCENT)), 0.0)
+            .on_hover_text("Switch project")
+            .clicked()
     {
         bus.push(Command::ShowWindow(WindowId::Welcome));
     }
@@ -215,6 +226,9 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         };
         if widgets::icon_button(ui, icon, color, tip).clicked() {
             bus.push(cmd);
+        }
+        if !show_run {
+            return;
         }
         let pill = widgets::pill(
             ui,
@@ -929,43 +943,8 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
         let small = theme::ui_font(12.0);
-        if !state.status.branch.is_empty() {
-            widgets::text(
-                ui,
-                &state.status.branch,
-                small.clone(),
-                theme::TEXT_EMPHASIS,
-            );
-        }
-        if !state.status.activity.is_empty() {
-            let (mark, color) = if state.status.error {
-                ("⚠", theme::ERROR)
-            } else {
-                ("✓", theme::TEXT_SECONDARY)
-            };
-            widgets::text(
-                ui,
-                format!("{mark} {}", state.status.activity),
-                small.clone(),
-                color,
-            );
-        }
-        if !state.lsp_status.is_empty() {
-            let r = widgets::text(ui, &state.lsp_status, small.clone(), theme::TEXT_DIM);
-            if !state.servers.is_empty() {
-                r.on_hover_ui(|ui| {
-                    widgets::text(
-                        ui,
-                        "Language servers",
-                        theme::ui_font(12.0),
-                        theme::TEXT_SECONDARY,
-                    );
-                    for (lang, info) in &state.servers {
-                        widgets::text(ui, info.summary(*lang), theme::ui_font(12.0), theme::TEXT);
-                    }
-                });
-            }
-        }
+        // Right-hand items first: the left-hand texts get only the space
+        // left over and end in "…" instead of running under them.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let s = &state.status;
             let mem = if s.memory_used_mb == 0 {
@@ -1018,10 +997,68 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 widgets::text(
                     ui,
                     format!("{}:{}", pos.line + 1, pos.col + 1),
-                    small,
+                    small.clone(),
                     theme::TEXT_SECONDARY,
                 );
             }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                if !state.status.branch.is_empty() {
+                    status_text(
+                        ui,
+                        &state.status.branch,
+                        small.clone(),
+                        theme::TEXT_EMPHASIS,
+                    );
+                }
+                if !state.status.activity.is_empty() {
+                    let (mark, color) = if state.status.error {
+                        ("⚠", theme::ERROR)
+                    } else {
+                        ("✓", theme::TEXT_SECONDARY)
+                    };
+                    status_text(
+                        ui,
+                        format!("{mark} {}", state.status.activity),
+                        small.clone(),
+                        color,
+                    );
+                }
+                if !state.lsp_status.is_empty() {
+                    let r = status_text(ui, &state.lsp_status, small.clone(), theme::TEXT_DIM);
+                    if !state.servers.is_empty() {
+                        r.on_hover_ui(|ui| {
+                            widgets::text(
+                                ui,
+                                "Language servers",
+                                theme::ui_font(12.0),
+                                theme::TEXT_SECONDARY,
+                            );
+                            for (lang, info) in &state.servers {
+                                widgets::text(
+                                    ui,
+                                    info.summary(*lang),
+                                    theme::ui_font(12.0),
+                                    theme::TEXT,
+                                );
+                            }
+                        });
+                    }
+                }
+            });
         });
     });
+}
+
+/// Status-bar text on the left: cut with "…" when the bar is narrow.
+fn status_text(
+    ui: &mut Ui,
+    s: impl Into<String>,
+    font: egui::FontId,
+    color: egui::Color32,
+) -> egui::Response {
+    ui.add(
+        egui::Label::new(RichText::new(s.into()).font(font).color(color))
+            .selectable(false)
+            .truncate(),
+    )
 }

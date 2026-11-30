@@ -493,6 +493,40 @@ fn fixed_catalog() -> &'static [PluginDef] {
     C
 }
 
+/// The toolchain the one-click installer provides for this plugin itself
+/// (Go for "build-go", Rust for rust-analyzer, …), if this edition offers it.
+pub fn toolchain_for(def: &PluginDef) -> Option<crate::toolchains::Tool> {
+    use crate::toolchains::{Tool, available};
+    let tool = match def.id {
+        "build-gradle" => Tool::Gradle,
+        "build-go" => Tool::Go,
+        "build-npm" => Tool::Node,
+        "build-uv" => Tool::Python,
+        "prof-jvm" => Tool::Jdk,
+        _ if def.install.starts_with("rustup ") => Tool::Rust,
+        _ => return None,
+    };
+    available().contains(&tool).then_some(tool)
+}
+
+/// The toolchain whose package manager this plugin's install command needs
+/// (`go install` → Go, `npm` → Node.js, `pip` → Python), and the plugin that
+/// shows whether it is there.
+pub fn prerequisite(def: &PluginDef) -> Option<(crate::toolchains::Tool, &'static str)> {
+    use crate::toolchains::{Tool, available};
+    let i = def.install;
+    let need = if i.starts_with("go install") {
+        (Tool::Go, "build-go")
+    } else if i.starts_with("npm ") {
+        (Tool::Node, "build-npm")
+    } else if i.starts_with("pip ") {
+        (Tool::Python, "build-uv")
+    } else {
+        return None;
+    };
+    available().contains(&need.0).then_some(need)
+}
+
 pub fn find(id: &str) -> Option<&'static PluginDef> {
     catalog().iter().find(|p| p.id == id)
 }

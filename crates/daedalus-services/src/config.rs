@@ -46,6 +46,11 @@ pub struct EditorConfig {
     pub highlight_current_line: bool,
     /// Completion pops up while typing (Ctrl+Space always works).
     pub auto_completion: bool,
+    /// Editor text size in px (line height follows).
+    pub font_size: u32,
+    /// On save: strip trailing whitespace / end with a line break.
+    pub trim_trailing_whitespace: bool,
+    pub ensure_final_newline: bool,
 }
 
 impl Default for EditorConfig {
@@ -56,6 +61,9 @@ impl Default for EditorConfig {
             show_minimap: true,
             highlight_current_line: true,
             auto_completion: true,
+            font_size: 13,
+            trim_trailing_whitespace: false,
+            ensure_final_newline: false,
         }
     }
 }
