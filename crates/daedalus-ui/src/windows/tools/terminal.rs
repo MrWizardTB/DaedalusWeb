@@ -31,14 +31,14 @@ pub fn is_focused(ctx: &egui::Context) -> bool {
 /// Session tabs, `+` and the shell menu for the bottom panel header.
 pub fn header(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let (sep, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
-    ui.painter().rect_filled(sep, 0.0, theme::BORDER_INPUT);
+    ui.painter().rect_filled(sep, 0.0, theme::border_input());
     for (i, t) in state.terminals.sessions.iter().enumerate() {
         session_tab(ui, t, i == state.terminals.active, i, bus);
     }
     if widgets::icon_toggle(
         ui,
         Icon::Plus,
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
         false,
         "New terminal tab",
         vec2(22.0, 22.0),
@@ -48,7 +48,7 @@ pub fn header(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         bus.push(Command::NewTerminal(None));
     }
     let more =
-        egui::Button::new(egui::RichText::new("⋯").color(theme::TEXT_SECONDARY)).frame(false);
+        egui::Button::new(egui::RichText::new("⋯").color(theme::text_secondary())).frame(false);
     egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
         for shell in ["zsh", "bash"] {
             let available = daedalus_core::state::which(shell).is_some();
@@ -66,9 +66,9 @@ pub fn header(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn session_tab(ui: &mut Ui, t: &TerminalSession, active: bool, index: usize, bus: &mut CommandBus) {
     let font = theme::ui_font(12.0);
     let color = if active {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::TEXT_SECONDARY
+        theme::text_secondary()
     };
     let label = if t.exited.is_some() {
         format!("{} (exited)", t.title)
@@ -81,14 +81,14 @@ fn session_tab(ui: &mut Ui, t: &TerminalSession, active: bool, index: usize, bus
     let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let p = ui.painter();
     if active {
-        p.rect_filled(rect, 0.0, theme::BG_EDITOR);
+        p.rect_filled(rect, 0.0, theme::bg_editor());
         p.rect_filled(
             Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
             0.0,
             theme::ACCENT,
         );
     } else if resp.hovered() {
-        p.rect_filled(rect, 0.0, theme::HOVER);
+        p.rect_filled(rect, 0.0, theme::hover());
     }
     p.galley(
         pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
@@ -107,7 +107,7 @@ fn session_tab(ui: &mut Ui, t: &TerminalSession, active: bool, index: usize, bus
             ui.painter(),
             close_rect.shrink(2.0),
             Icon::Close,
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
     if close.clicked() || resp.middle_clicked() {
@@ -126,7 +126,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             "No terminal sessions",
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         let btn = Rect::from_center_size(rect.center() + vec2(0.0, 14.0), vec2(150.0, 30.0));
         let mut b = ui.new_child(egui::UiBuilder::new().max_rect(btn));
@@ -207,20 +207,20 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                         vec2(cw, LH - 2.0),
                     );
                     if focused {
-                        ui.painter().rect_filled(r, 0.0, theme::TEXT);
+                        ui.painter().rect_filled(r, 0.0, theme::text());
                         let ch = screen.line(i).get(col).map(|c| c.ch).unwrap_or(' ');
                         ui.painter().text(
                             r.left_center(),
                             Align2::LEFT_CENTER,
                             ch,
                             font.clone(),
-                            theme::BG_EDITOR,
+                            theme::bg_editor(),
                         );
                     } else {
                         ui.painter().rect_stroke(
                             r,
                             0.0,
-                            Stroke::new(1.0, theme::TEXT_SECONDARY),
+                            Stroke::new(1.0, theme::text_secondary()),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -233,7 +233,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::LEFT_BOTTOM,
             format!("[{msg}]  Click + to start a new session."),
             theme::mono(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
     resp.on_hover_cursor(egui::CursorIcon::Text);
@@ -254,13 +254,13 @@ fn colors(s: &CellStyle) -> (Color32, Option<Color32>) {
         TermColor::Indexed(i @ 0..=7) if s.bold => TermColor::Indexed(i + 8),
         c => c,
     };
-    let mut fg = color_of(fg_c, theme::TEXT);
+    let mut fg = color_of(fg_c, theme::text());
     let mut bg = match s.bg {
         TermColor::Default => None,
-        c => Some(color_of(c, theme::BG_EDITOR)),
+        c => Some(color_of(c, theme::bg_editor())),
     };
     if s.inverse {
-        let new_fg = bg.unwrap_or(theme::BG_EDITOR);
+        let new_fg = bg.unwrap_or(theme::bg_editor());
         bg = Some(fg);
         fg = new_fg;
     }
@@ -315,7 +315,7 @@ fn paint_line(ui: &Ui, rect: Rect, cells: &[Cell], font: &egui::FontId, cw: f32)
     p.galley(
         pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
         galley,
-        theme::TEXT,
+        theme::text(),
     );
 }
 

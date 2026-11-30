@@ -16,17 +16,23 @@ pub enum PluginCategory {
     Debugging,
     VersionControl,
     BuildTools,
+    Formatters,
+    Linters,
+    Testing,
     Database,
     Profiling,
     Daedalus,
 }
 
 impl PluginCategory {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::Languages,
         Self::Debugging,
         Self::VersionControl,
         Self::BuildTools,
+        Self::Formatters,
+        Self::Linters,
+        Self::Testing,
         Self::Database,
         Self::Profiling,
         Self::Daedalus,
@@ -38,6 +44,9 @@ impl PluginCategory {
             Self::Debugging => "Debugging",
             Self::VersionControl => "Version control",
             Self::BuildTools => "Build tools",
+            Self::Formatters => "Formatters",
+            Self::Linters => "Linters",
+            Self::Testing => "Testing",
             Self::Database => "Database",
             Self::Profiling => "Profiling",
             Self::Daedalus => "Built in",
@@ -113,7 +122,13 @@ pub fn catalog() -> &'static [PluginDef] {
             .unwrap_or(fixed.len());
         let mut all = fixed[..split].to_vec();
         all.extend(Language::every().filter_map(extra_plugin));
-        all.extend_from_slice(&fixed[split..]);
+        let tools_at = fixed
+            .iter()
+            .position(|p| p.category == PluginCategory::Database)
+            .unwrap_or(fixed.len());
+        all.extend_from_slice(&fixed[split..tools_at]);
+        all.extend(crate::dev_tools::TOOLS.iter().map(dev_tool_plugin));
+        all.extend_from_slice(&fixed[tools_at..]);
         all.retain(in_edition);
         all
     })
@@ -145,6 +160,12 @@ fn tool_languages(def: &PluginDef) -> &'static [Language] {
 /// build tool shows only where its languages do (no gdb or clangd in the
 /// Java edition), SQLite only where the Database window is mounted.
 pub fn in_edition(def: &PluginDef) -> bool {
+    if let Some(t) = crate::dev_tools::find(def.id) {
+        return t
+            .languages
+            .iter()
+            .any(|l| crate::edition::offers_language(l));
+    }
     if def.id == "db-sqlite" {
         return crate::WindowId::Database.in_edition();
     }
@@ -154,6 +175,45 @@ pub fn in_edition(def: &PluginDef) -> bool {
     }
     let langs = tool_languages(def);
     langs.is_empty() || crate::edition::allows_any(langs)
+}
+
+/// The Plugins row for a formatter, linter or test runner.
+fn dev_tool_plugin(t: &'static crate::dev_tools::DevTool) -> PluginDef {
+    use crate::dev_tools::ToolKind;
+    let (category, vendor) = match t.kind {
+        ToolKind::Formatter => (PluginCategory::Formatters, "formatter"),
+        ToolKind::Linter => (PluginCategory::Linters, "linter"),
+        ToolKind::TestRunner => (PluginCategory::Testing, "test runner"),
+    };
+    PluginDef {
+        id: t.id,
+        name: t.name,
+        vendor,
+        category,
+        description: t.description,
+        probe: Probe::Exe(t.exes),
+        install: t.install,
+        note: t.note,
+        badge: t.badge,
+    }
+}
+
+/// What a dev tool is used by ("Code › Reformat File", …), for its details.
+pub fn used_by(def: &PluginDef) -> Vec<&'static str> {
+    let Some(t) = crate::dev_tools::find(def.id) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if !t.format.is_empty() {
+        out.push("Code › Reformat File (Ctrl+Alt+L)");
+    }
+    if t.lint.is_some() {
+        out.push("Code › Lint Project");
+    }
+    if t.test.is_some() {
+        out.push("Run › Test Project");
+    }
+    out
 }
 
 /// The Plugins row for a server-only language. Built once per run, so
@@ -519,8 +579,10 @@ pub fn prerequisite(def: &PluginDef) -> Option<(crate::toolchains::Tool, &'stati
         (Tool::Go, "build-go")
     } else if i.starts_with("npm ") {
         (Tool::Node, "build-npm")
-    } else if i.starts_with("pip ") {
+    } else if i.starts_with("pip ") || i.starts_with("uv ") {
         (Tool::Python, "build-uv")
+    } else if i.starts_with("cargo install") {
+        (Tool::Rust, "build-cargo")
     } else {
         return None;
     };

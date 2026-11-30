@@ -13,7 +13,7 @@ use crate::theme;
 use crate::widgets::{self, ButtonKind};
 
 fn note(ui: &mut Ui, text: &str) {
-    widgets::text(ui, text, theme::ui_font(12.0), theme::TEXT_SECONDARY);
+    widgets::text(ui, text, theme::ui_font(12.0), theme::text_secondary());
 }
 
 // ---- Language Servers ---------------------------------------------------------
@@ -40,7 +40,7 @@ pub fn language_servers_page(ui: &mut Ui, draft: &Config, bus: &mut CommandBus) 
                 "Each language uses Daedalus Basic, built in and needing no downloads. To use a server you installed yourself, pick it below.",
             )
             .font(theme::ui_font(13.0))
-            .color(theme::TEXT),
+            .color(theme::text()),
         )
         .wrap(),
     );
@@ -74,8 +74,8 @@ fn language_card(ui: &mut Ui, row: &Row, draft: &Config, bus: &mut CommandBus) {
         .or_else(|| row.servers.iter().find(|s| s.installed.is_some()))
         .map(|s| s.exe);
     egui::Frame::new()
-        .fill(theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .fill(theme::bg_card())
+        .stroke(egui::Stroke::new(1.0, theme::border()))
         .corner_radius(6)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -85,7 +85,7 @@ fn language_card(ui: &mut Ui, row: &Row, draft: &Config, bus: &mut CommandBus) {
                     ui,
                     row.language.display_name(),
                     theme::semibold(14.0),
-                    theme::TEXT_EMPHASIS,
+                    theme::text_emphasis(),
                 );
                 if let Some(exe) = in_use {
                     let name = row
@@ -93,7 +93,7 @@ fn language_card(ui: &mut Ui, row: &Row, draft: &Config, bus: &mut CommandBus) {
                         .iter()
                         .find(|s| s.exe == exe)
                         .map_or(exe, |s| s.name);
-                    badge(ui, &format!("using {name}"), theme::SUCCESS);
+                    badge(ui, &format!("using {name}"), theme::success());
                 }
             });
             ui.add_space(4.0);
@@ -130,9 +130,9 @@ fn server_row(
         }
         let builtin = s.exe == server_registry::BUILTIN_EXE;
         match &s.installed {
-            Some(_) if in_use == Some(s.exe) => badge(ui, "in use", theme::SUCCESS),
-            Some(_) => badge(ui, "installed", theme::TEXT_SECONDARY),
-            None => badge(ui, "not installed", theme::TEXT_DIM),
+            Some(_) if in_use == Some(s.exe) => badge(ui, "in use", theme::success()),
+            Some(_) => badge(ui, "installed", theme::text_secondary()),
+            None => badge(ui, "not installed", theme::text_dim()),
         }
         // Leave room for the homepage link.
         let link_w = if s.homepage.is_empty() { 0.0 } else { 70.0 };
@@ -145,7 +145,7 @@ fn server_row(
             };
             let font = theme::ui_font(12.0);
             let shown = shorten_path(ui, &full, font.clone(), room);
-            ui.label(RichText::new(shown).font(font).color(theme::TEXT_DIM))
+            ui.label(RichText::new(shown).font(font).color(theme::text_dim()))
                 .on_hover_text(p.display().to_string());
         }
         if !s.homepage.is_empty() {
@@ -310,7 +310,7 @@ fn editor(ui: &mut Ui, t: &FileTemplate, bus: &mut CommandBus, selected: &mut St
     };
     let built_in = t.origin != Origin::Custom;
     ui.horizontal(|ui| {
-        widgets::text(ui, "Name", theme::ui_font(13.0), theme::TEXT_EMPHASIS);
+        widgets::text(ui, "Name", theme::ui_font(13.0), theme::text_emphasis());
         let mut name = t.name.clone();
         let r = ui.add_enabled(
             !built_in,
@@ -327,7 +327,12 @@ fn editor(ui: &mut Ui, t: &FileTemplate, bus: &mut CommandBus, selected: &mut St
             );
         }
         ui.add_space(12.0);
-        widgets::text(ui, "Extension", theme::ui_font(13.0), theme::TEXT_EMPHASIS);
+        widgets::text(
+            ui,
+            "Extension",
+            theme::ui_font(13.0),
+            theme::text_emphasis(),
+        );
         let mut ext = t.extension.clone();
         if ui
             .add(egui::TextEdit::singleline(&mut ext).desired_width(70.0))
@@ -372,14 +377,14 @@ fn editor(ui: &mut Ui, t: &FileTemplate, bus: &mut CommandBus, selected: &mut St
         );
     }
     ui.add_space(10.0);
-    widgets::text(ui, "Preview", theme::semibold(13.0), theme::TEXT_EMPHASIS);
+    widgets::text(ui, "Preview", theme::semibold(13.0), theme::text_emphasis());
     let example =
         std::path::Path::new("/project/src/main/java/com/example").join(t.file_name("Example"));
     let mut vars = Vars::for_file(&example, Some(std::path::Path::new("/project")));
     vars.set("USER", "you");
     let preview = file_templates::render(&t.body, &vars);
     egui::Frame::new()
-        .fill(theme::BG_EDITOR)
+        .fill(theme::bg_editor())
         .inner_margin(8.0)
         .corner_radius(4.0)
         .show(ui, |ui| {
@@ -392,11 +397,16 @@ fn editor(ui: &mut Ui, t: &FileTemplate, bus: &mut CommandBus, selected: &mut St
             ui.label(
                 RichText::new(shown)
                     .font(theme::mono(12.0))
-                    .color(theme::TEXT),
+                    .color(theme::text()),
             );
         });
     ui.add_space(10.0);
-    widgets::text(ui, "Variables", theme::semibold(13.0), theme::TEXT_EMPHASIS);
+    widgets::text(
+        ui,
+        "Variables",
+        theme::semibold(13.0),
+        theme::text_emphasis(),
+    );
     note(
         ui,
         "Use ${NAME}; \\$ for a literal $; #if (${VAR}) … #else … #end lines.",
@@ -409,7 +419,7 @@ fn editor(ui: &mut Ui, t: &FileTemplate, bus: &mut CommandBus, selected: &mut St
                 ui.label(
                     RichText::new(format!("${{{k}}}"))
                         .font(theme::mono(12.0))
-                        .color(theme::TEXT),
+                        .color(theme::text()),
                 );
                 note(ui, v);
                 ui.end_row();

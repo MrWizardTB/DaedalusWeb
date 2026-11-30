@@ -21,8 +21,8 @@ fn act(bus: &mut CommandBus, a: StructureViewAction) {
 
 fn badge(kind: MemberKind) -> (&'static str, Color32) {
     match kind {
-        MemberKind::Class => ("C", theme::syntax::TYPE),
-        MemberKind::Function => ("ƒ", theme::syntax::FUNCTION),
+        MemberKind::Class => ("C", theme::syntax::ty()),
+        MemberKind::Function => ("ƒ", theme::syntax::function()),
         MemberKind::Field => ("●", theme::ACCENT),
     }
 }
@@ -55,11 +55,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 
     // Header: title, file, sort and fields toggles, hide.
     let head = Rect::from_min_size(full.min, vec2(full.width(), HEAD_H));
-    p.rect_filled(head, 0.0, theme::BG_BAR);
+    p.rect_filled(head, 0.0, theme::bg_bar());
     p.hline(
         head.x_range(),
         head.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let t = p.text(
         pos2(head.left() + 12.0, head.center().y),
@@ -74,7 +74,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::LEFT_CENTER,
             title,
             theme::ui_font(12.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
     }
     let toggle = |ui: &mut Ui, x: f32, glyph: &str, on: bool, tip: &str| {
@@ -87,9 +87,9 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             )
             .on_hover_text(tip);
         if on {
-            ui.painter().rect_filled(r, 3.0, theme::BG_BUTTON);
+            ui.painter().rect_filled(r, 3.0, theme::bg_button());
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, 3.0, theme::HOVER);
+            ui.painter().rect_filled(r, 3.0, theme::hover());
         }
         ui.painter().text(
             r.center(),
@@ -97,9 +97,9 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             glyph,
             theme::ui_font(13.0),
             if on {
-                theme::TEXT_EMPHASIS
+                theme::text_emphasis()
             } else {
-                theme::TEXT_SECONDARY
+                theme::text_secondary()
             },
         );
         resp.clicked()
@@ -147,7 +147,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     p.hline(
         foot.x_range(),
         foot.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let body = Rect::from_min_max(
         pos2(full.left(), filter_rect.bottom() + 8.0),
@@ -163,7 +163,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.allocate_rect(full, Sense::hover());
         return;
@@ -182,7 +182,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             if classes_n == 1 { "" } else { "es" }
         ),
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
 
     let needle = view.filter.trim().to_lowercase();
@@ -220,9 +220,9 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 let painter = ui.painter();
                 if current == Some(i) {
-                    painter.rect_filled(r.shrink2(vec2(6.0, 1.0)), 3.0, theme::SELECTION);
+                    painter.rect_filled(r.shrink2(vec2(6.0, 1.0)), 3.0, theme::selection());
                 } else if resp.hovered() {
-                    painter.rect_filled(r.shrink2(vec2(6.0, 1.0)), 3.0, theme::HOVER);
+                    painter.rect_filled(r.shrink2(vec2(6.0, 1.0)), 3.0, theme::hover());
                 }
                 let depth = if flat { 0 } else { m.depth.min(6) };
                 let x = r.left() + 14.0 + depth as f32 * 18.0;
@@ -246,7 +246,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     Align2::LEFT_CENTER,
                     label,
                     theme::mono(12.5),
-                    theme::TEXT_EMPHASIS,
+                    theme::text_emphasis(),
                 );
                 if !m.flavour.is_empty() && lr.right() + 60.0 < r.right() {
                     painter.text(
@@ -254,7 +254,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                         Align2::LEFT_CENTER,
                         &m.flavour,
                         theme::ui_font(12.0),
-                        theme::TEXT_DIM,
+                        theme::text_dim(),
                     );
                 }
                 let resp = resp.on_hover_text(format!("Line {}", m.line + 1));

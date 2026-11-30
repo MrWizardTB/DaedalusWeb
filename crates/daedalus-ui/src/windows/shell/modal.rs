@@ -57,8 +57,8 @@ fn show_impl(
         .backdrop_color(egui::Color32::from_black_alpha(120))
         .frame(
             Frame::new()
-                .fill(theme::BG_BAR)
-                .stroke(Stroke::new(1.0, theme::BORDER))
+                .fill(theme::bg_bar())
+                .stroke(Stroke::new(1.0, theme::border()))
                 .corner_radius(8)
                 .shadow(ctx.global_style().visuals.window_shadow),
         )
@@ -72,12 +72,12 @@ fn show_impl(
                 Align2::LEFT_CENTER,
                 title,
                 theme::semibold(14.0),
-                theme::TEXT_EMPHASIS,
+                theme::text_emphasis(),
             );
             ui.painter().hline(
                 row.x_range(),
                 row.bottom() - 0.5,
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             let close = egui::Rect::from_center_size(
                 pos2(row.right() - 20.0, row.center().y),
@@ -85,13 +85,13 @@ fn show_impl(
             );
             let resp = ui.interact(close, ui.scope_id().with("modal_x"), Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(close, 4.0, theme::HOVER);
+                ui.painter().rect_filled(close, 4.0, theme::hover());
             }
             icons::paint(
                 ui.painter(),
                 close.shrink(4.0),
                 Icon::Close,
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
             out.dismissed |= resp.clicked();
 
@@ -110,7 +110,7 @@ fn show_impl(
             ui.painter().hline(
                 foot.x_range(),
                 foot.top() + 0.5,
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             let mut foot_ui = ui.new_child(
                 egui::UiBuilder::new()

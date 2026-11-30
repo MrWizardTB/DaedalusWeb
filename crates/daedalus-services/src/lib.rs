@@ -7,6 +7,7 @@
 pub mod config;
 pub mod dap;
 pub mod database;
+pub mod dev_tools;
 pub mod ls_server;
 pub mod lsp;
 pub mod mysql;
@@ -16,6 +17,7 @@ pub mod server_registry;
 pub mod settings;
 pub mod structure;
 pub mod terminal;
+pub mod themes;
 pub mod toolchains;
 pub mod vcs;
 pub mod welcome;

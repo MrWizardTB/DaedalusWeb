@@ -30,7 +30,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         egui::Label::new(
                             egui::RichText::new(&text)
                                 .font(theme::ui_font(13.0))
-                                .color(theme::TEXT),
+                                .color(theme::text()),
                         )
                         .wrap(),
                     );
@@ -78,7 +78,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         egui::Label::new(
                             egui::RichText::new(&text)
                                 .font(theme::ui_font(13.0))
-                                .color(theme::TEXT),
+                                .color(theme::text()),
                         )
                         .wrap(),
                     );
@@ -134,7 +134,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         ui,
                         format!("In {where_}"),
                         theme::ui_font(12.0),
-                        theme::TEXT_DIM,
+                        theme::text_dim(),
                     );
                     ui.add_space(4.0);
                     widgets::field_label(ui, label);
@@ -170,7 +170,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         cmds.borrow_mut().push(Command::FilePromptInput(v));
                     }
                     if let Some(e) = &problem {
-                        widgets::text(ui, e, theme::ui_font(12.0), theme::ERROR);
+                        widgets::text(ui, e, theme::ui_font(12.0), theme::error());
                     }
                 });
             },
@@ -226,7 +226,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         egui::Label::new(
                             egui::RichText::new(&text)
                                 .font(theme::ui_font(13.0))
-                                .color(theme::TEXT),
+                                .color(theme::text()),
                         )
                         .wrap(),
                     );

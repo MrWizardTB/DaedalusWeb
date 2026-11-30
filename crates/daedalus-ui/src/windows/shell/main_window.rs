@@ -29,7 +29,7 @@ const TREE_ROW_H: f32 = 22.0;
 static MENUS: LazyLock<Vec<(&'static str, Vec<MenuEntry>)>> = LazyLock::new(actions::menu_bar);
 
 fn bar_frame() -> Frame {
-    Frame::new().fill(theme::BG_BAR)
+    Frame::new().fill(theme::bg_bar())
 }
 
 pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             .default_size(206.0)
             .size_range(90.0..=f32::INFINITY)
             .resizable(true)
-            .frame(Frame::new().fill(theme::BG_EDITOR))
+            .frame(Frame::new().fill(theme::bg_editor()))
             .show(ui, |ui| bottom_tool(ui, state, bus, w));
     }
 
@@ -74,7 +74,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             ui.painter().vline(
                 r.right() + 4.5,
                 r.y_range().expand(8.0),
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             left_strip(ui, state, bus)
         });
@@ -93,7 +93,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             ui.painter().vline(
                 r.left() - 4.5,
                 r.y_range().expand(8.0),
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             right_strip(ui, state, bus)
         });
@@ -101,7 +101,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     if maximized {
         let w = state.layout.bottom.unwrap_or(WindowId::Run);
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(theme::BG_EDITOR))
+            .frame(Frame::new().fill(theme::bg_editor()))
             .show(ui, |ui| bottom_tool(ui, state, bus, w));
         return;
     }
@@ -116,7 +116,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             .default_size(width)
             .size_range(160.0..=700.0)
             .resizable(true)
-            .frame(Frame::new().fill(theme::BG_EDITOR))
+            .frame(Frame::new().fill(theme::bg_editor()))
             .show(ui, |ui| match w {
                 WindowId::Project => project_panel(ui, state, bus),
                 WindowId::Bookmarks => windows::bookmarks::show(ui, state, bus),
@@ -138,7 +138,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             .default_size(width)
             .size_range(220.0..=1100.0)
             .resizable(true)
-            .frame(Frame::new().fill(theme::BG_EDITOR))
+            .frame(Frame::new().fill(theme::bg_editor()))
             .show(ui, |ui| match w {
                 WindowId::Database => windows::database::show(ui, state, bus),
                 WindowId::Gradle => windows::gradle::show(ui, state, bus),
@@ -148,7 +148,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     }
 
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(theme::BG_EDITOR))
+        .frame(Frame::new().fill(theme::bg_editor()))
         .show(ui, |ui| editor_view::show(ui, state, bus));
 }
 
@@ -168,7 +168,7 @@ fn title_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding = vec2(8.0, 5.0);
             for (title, entries) in MENUS.iter() {
-                ui.menu_button(RichText::new(*title).color(theme::TEXT_EMPHASIS), |ui| {
+                ui.menu_button(RichText::new(*title).color(theme::text_emphasis()), |ui| {
                     ui.set_min_width(220.0);
                     menu_entries(ui, entries, bus);
                 });
@@ -208,7 +208,7 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         if widgets::icon_button(
             ui,
             Icon::Search,
-            theme::TEXT,
+            theme::text(),
             "Search Everywhere (Shift Shift)",
         )
         .clicked()
@@ -220,9 +220,14 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         }
         let running = state.run.status == RunStatus::Running;
         let (icon, color, tip, cmd) = if running {
-            (Icon::Stop, theme::ERROR, "Stop (Ctrl+F2)", Command::Stop)
+            (Icon::Stop, theme::error(), "Stop (Ctrl+F2)", Command::Stop)
         } else {
-            (Icon::Play, theme::SUCCESS, "Run (Shift+F10)", Command::Run)
+            (
+                Icon::Play,
+                theme::success(),
+                "Run (Shift+F10)",
+                Command::Run,
+            )
         };
         if widgets::icon_button(ui, icon, color, tip).clicked() {
             bus.push(cmd);
@@ -233,7 +238,7 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         let pill = widgets::pill(
             ui,
             &state.run.config_name,
-            Some(PillLead::Play(theme::SUCCESS)),
+            Some(PillLead::Play(theme::success())),
             120.0,
         )
         .on_hover_text("Run configurations");
@@ -324,7 +329,7 @@ fn strip_button(
     tip: &str,
 ) {
     let open = state.is_window_open(w);
-    let color = if open { theme::ACCENT } else { theme::ICON };
+    let color = if open { theme::ACCENT } else { theme::icon() };
     let resp = widgets::icon_toggle(ui, icon, color, open, tip, vec2(26.0, 26.0));
     if open {
         let r = resp.rect;
@@ -365,7 +370,7 @@ fn panel_header(ui: &mut Ui, title: &str) -> egui::Response {
         Align2::LEFT_CENTER,
         title.to_uppercase(),
         theme::semibold(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let more = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(20.0, 20.0));
     let resp = ui.interact(
@@ -374,13 +379,13 @@ fn panel_header(ui: &mut Ui, title: &str) -> egui::Response {
         Sense::click(),
     );
     if resp.hovered() {
-        ui.painter().rect_filled(more, 3.0, theme::HOVER);
+        ui.painter().rect_filled(more, 3.0, theme::hover());
     }
     icons::paint(
         ui.painter(),
         more.shrink(3.0),
         Icon::More,
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     resp
 }
@@ -518,7 +523,7 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
         let b = egui::Button::new(label).shortcut_text(
             RichText::new(hint)
                 .font(theme::ui_font(12.0))
-                .color(theme::TEXT_DIM),
+                .color(theme::text_dim()),
         );
         if ui.add_enabled(enabled, b).clicked() {
             bus.push(Command::Files(action));
@@ -641,9 +646,9 @@ fn tree_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, id: usize, dept
     let row = rect.shrink2(vec2(6.0, 0.0));
     let selected = state.selected_node == Some(id);
     if selected {
-        p.rect_filled(row, 3.0, theme::SELECTION);
+        p.rect_filled(row, 3.0, theme::selection());
     } else if resp.hovered() {
-        p.rect_filled(row, 3.0, theme::HOVER);
+        p.rect_filled(row, 3.0, theme::hover());
     }
 
     let x = row.left() + 6.0 + depth as f32 * 16.0;
@@ -656,19 +661,19 @@ fn tree_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, id: usize, dept
         } else {
             Icon::ChevronRight
         };
-        icons::paint(p, chevron, icon, theme::TEXT_SECONDARY);
+        icons::paint(p, chevron, icon, theme::text_secondary());
     }
     let text_x = x + 16.0;
     let color = if selected {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::TEXT
+        theme::text()
     };
     icons::paint_file(
         p,
         icons::icon_rect(pos2(text_x + 8.0, cy), 16.0),
         icons::for_node(&node.name, node.kind, node.expanded),
-        theme::ICON,
+        theme::icon(),
     );
     let name_rect = p.text(
         pos2(text_x + 22.0, cy),
@@ -684,7 +689,7 @@ fn tree_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, id: usize, dept
             Align2::LEFT_CENTER,
             badge.letter(),
             theme::ui_font(13.0),
-            theme::SUCCESS,
+            theme::success(),
         );
         after = r.right() + 6.0;
     }
@@ -704,7 +709,7 @@ fn tree_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, id: usize, dept
             Align2::LEFT_CENTER,
             shown,
             theme::ui_font(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
 
@@ -740,11 +745,11 @@ fn tree_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, id: usize, dept
 
 fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: WindowId) {
     let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
-    ui.painter().rect_filled(header, 0.0, theme::BG_BAR);
+    ui.painter().rect_filled(header, 0.0, theme::bg_bar());
     ui.painter().hline(
         header.x_range(),
         header.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut hui = ui.new_child(
         egui::UiBuilder::new()
@@ -782,7 +787,7 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
         if widgets::icon_toggle(
             ui,
             Icon::Minimize,
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
             false,
             "Hide",
             vec2(22.0, 22.0),
@@ -799,7 +804,7 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
         if widgets::icon_toggle(
             ui,
             Icon::Maximize,
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
             false,
             max_tip,
             vec2(22.0, 22.0),
@@ -818,7 +823,7 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
                 if widgets::icon_toggle(
                     ui,
                     Icon::Stop,
-                    theme::ERROR,
+                    theme::error(),
                     false,
                     "Stop (Ctrl+F2)",
                     vec2(22.0, 22.0),
@@ -830,7 +835,7 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
             } else if widgets::icon_toggle(
                 ui,
                 Icon::Play,
-                theme::SUCCESS,
+                theme::success(),
                 false,
                 "Rerun (Shift+F10)",
                 vec2(22.0, 22.0),
@@ -857,13 +862,13 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
 fn run_status(ui: &mut Ui, status: &RunStatus) {
     let (text, color) = match status {
         RunStatus::Idle => return,
-        RunStatus::Running => ("● Running…".to_owned(), theme::INFO),
+        RunStatus::Running => ("● Running…".to_owned(), theme::info()),
         RunStatus::Finished { secs, success } => (
             format!("● Finished in {secs:.1} s"),
             if *success {
-                theme::SUCCESS
+                theme::success()
             } else {
-                theme::ERROR
+                theme::error()
             },
         ),
     };
@@ -893,14 +898,14 @@ pub(crate) fn run_console(ui: &mut Ui, state: &AppState) {
             Align2::CENTER_CENTER,
             "Nothing has run yet",
             theme::semibold(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         p.text(
             rect.center() + vec2(0.0, 10.0),
             Align2::CENTER_CENTER,
             "Press Shift+F10 or the Run button in the toolbar. Output appears here.",
             theme::ui_font(12.0),
-            theme::syntax::COMMENT,
+            theme::syntax::comment(),
         );
         return;
     }
@@ -914,12 +919,12 @@ pub(crate) fn run_console(ui: &mut Ui, state: &AppState) {
                 .show_rows(ui, theme::CONSOLE_LINE_HEIGHT, lines.len(), |ui, range| {
                     for line in &lines[range] {
                         let color = match line.kind {
-                            ConsoleKind::Normal => theme::TEXT,
-                            ConsoleKind::Dim => theme::syntax::COMMENT,
-                            ConsoleKind::Success => theme::SUCCESS,
-                            ConsoleKind::Warning => theme::WARNING,
-                            ConsoleKind::Error => theme::ERROR,
-                            ConsoleKind::Info => theme::INFO,
+                            ConsoleKind::Normal => theme::text(),
+                            ConsoleKind::Dim => theme::syntax::comment(),
+                            ConsoleKind::Success => theme::success(),
+                            ConsoleKind::Warning => theme::warning(),
+                            ConsoleKind::Error => theme::error(),
+                            ConsoleKind::Info => theme::info(),
                         };
                         let (rect, _) = ui.allocate_exact_size(
                             vec2(ui.available_width(), theme::CONSOLE_LINE_HEIGHT),
@@ -954,12 +959,16 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             } else {
                 format!("{} MB", s.memory_used_mb)
             };
-            widgets::text(ui, mem, small.clone(), theme::TEXT_SECONDARY);
+            widgets::text(ui, mem, small.clone(), theme::text_secondary());
             let current = state.active_tab().and_then(|t| t.path.as_deref());
             let (e, w, _) = state.problems.counts(current);
             if e + w > 0 {
                 let label = format!("● {e}  ▲ {w}");
-                let color = if e > 0 { theme::ERROR } else { theme::WARNING };
+                let color = if e > 0 {
+                    theme::error()
+                } else {
+                    theme::warning()
+                };
                 if ui
                     .add(
                         egui::Label::new(
@@ -985,20 +994,20 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     ui,
                     state.config.editor.indent_label(),
                     small.clone(),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
-                widgets::text(ui, "UTF-8", small.clone(), theme::TEXT_SECONDARY);
+                widgets::text(ui, "UTF-8", small.clone(), theme::text_secondary());
                 widgets::text(
                     ui,
                     tab.buffer.line_ending().label(),
                     small.clone(),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
                 widgets::text(
                     ui,
                     format!("{}:{}", pos.line + 1, pos.col + 1),
                     small.clone(),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1007,14 +1016,14 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                         ui,
                         &state.status.branch,
                         small.clone(),
-                        theme::TEXT_EMPHASIS,
+                        theme::text_emphasis(),
                     );
                 }
                 if !state.status.activity.is_empty() {
                     let (mark, color) = if state.status.error {
-                        ("⚠", theme::ERROR)
+                        ("⚠", theme::error())
                     } else {
-                        ("✓", theme::TEXT_SECONDARY)
+                        ("✓", theme::text_secondary())
                     };
                     status_text(
                         ui,
@@ -1024,21 +1033,21 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     );
                 }
                 if !state.lsp_status.is_empty() {
-                    let r = status_text(ui, &state.lsp_status, small.clone(), theme::TEXT_DIM);
+                    let r = status_text(ui, &state.lsp_status, small.clone(), theme::text_dim());
                     if !state.servers.is_empty() {
                         r.on_hover_ui(|ui| {
                             widgets::text(
                                 ui,
                                 "Language servers",
                                 theme::ui_font(12.0),
-                                theme::TEXT_SECONDARY,
+                                theme::text_secondary(),
                             );
                             for (lang, info) in &state.servers {
                                 widgets::text(
                                     ui,
                                     info.summary(*lang),
                                     theme::ui_font(12.0),
-                                    theme::TEXT,
+                                    theme::text(),
                                 );
                             }
                         });

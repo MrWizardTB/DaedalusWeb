@@ -5,7 +5,7 @@
 use daedalus_core::diff::RowKind;
 use daedalus_core::git_ui::DiffView;
 use daedalus_core::{AppState, Command, CommandBus, DiffAction};
-use egui::{Align2, Color32, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::theme;
 use crate::windows::modal;
@@ -15,11 +15,6 @@ const GUTTER_W: f32 = 44.0;
 const BAR_H: f32 = 36.0;
 const SIDE_HEAD_H: f32 = 26.0;
 const FOOT_H: f32 = 30.0;
-
-const DEL_BG: Color32 = Color32::from_rgb(0x48, 0x2A, 0x2E);
-const ADD_BG: Color32 = Color32::from_rgb(0x2A, 0x3D, 0x2E);
-const CHANGE_BG: Color32 = Color32::from_rgb(0x2B, 0x35, 0x48);
-const CURRENT: Color32 = Color32::from_rgba_premultiplied(0x56, 0xA8, 0xF5, 0x30);
 
 pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
     let Some(d) = &state.diff else {
@@ -55,9 +50,9 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
 fn bar_button(ui: &mut Ui, rect: Rect, label: &str, enabled: bool) -> bool {
     let resp = ui.interact(rect, ui.scope_id().with(label), Sense::click());
     let fill = if enabled && resp.hovered() {
-        theme::BORDER_BUTTON
+        theme::border_button()
     } else {
-        theme::BG_BUTTON
+        theme::bg_button()
     };
     ui.painter().rect_filled(rect, 4.0, fill);
     ui.painter().text(
@@ -66,9 +61,9 @@ fn bar_button(ui: &mut Ui, rect: Rect, label: &str, enabled: bool) -> bool {
         label,
         theme::ui_font(13.0),
         if enabled {
-            theme::TEXT
+            theme::text()
         } else {
-            theme::TEXT_DIM
+            theme::text_dim()
         },
     );
     enabled && resp.clicked()
@@ -79,11 +74,11 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
     let p = ui.painter().clone();
     // Toolbar.
     let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_H));
-    p.rect_filled(bar, 0.0, theme::BG_BAR);
+    p.rect_filled(bar, 0.0, theme::bg_bar());
     p.hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let t = p.text(
         pos2(bar.left() + 12.0, bar.center().y),
@@ -103,7 +98,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
         Align2::LEFT_CENTER,
         what,
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let has = !d.sbs.hunks.is_empty();
     let close = Rect::from_min_size(pos2(bar.right() - 40.0, bar.top() + 7.0), vec2(28.0, 22.0));
@@ -124,7 +119,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
             Align2::RIGHT_CENTER,
             format!("change {} of {}", d.hunk + 1, d.sbs.hunks.len()),
             theme::ui_font(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
 
@@ -133,7 +128,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
     p.hline(
         foot.x_range(),
         foot.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let plural = |n: usize| if n == 1 { "line" } else { "lines" };
     let a = p.text(
@@ -141,14 +136,14 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
         Align2::LEFT_CENTER,
         format!("+{} {}", d.sbs.added, plural(d.sbs.added)),
         theme::ui_font(12.0),
-        theme::SUCCESS,
+        theme::success(),
     );
     p.text(
         pos2(a.right() + 12.0, foot.center().y),
         Align2::LEFT_CENTER,
         format!("-{} {}", d.sbs.removed, plural(d.sbs.removed)),
         theme::ui_font(12.0),
-        theme::ERROR,
+        theme::error(),
     );
     let revert = Rect::from_min_size(
         pos2(foot.right() - 150.0, foot.top() + 4.0),
@@ -183,20 +178,20 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
             pos2(pane.left() + half * i as f32, pane.top()),
             vec2(half, SIDE_HEAD_H),
         );
-        p.rect_filled(h, 0.0, theme::BG_CARD);
+        p.rect_filled(h, 0.0, theme::bg_card());
         p.text(
             pos2(h.left() + 12.0, h.center().y),
             Align2::LEFT_CENTER,
             title,
             theme::ui_font(12.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
     }
     let rows_rect = Rect::from_min_max(pos2(pane.left(), pane.top() + SIDE_HEAD_H), pane.max);
     p.vline(
         pane.center().x,
         pane.y_range(),
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(rows_rect));
     rui.set_clip_rect(rows_rect);
@@ -206,7 +201,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
             Align2::CENTER_CENTER,
             "No differences",
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         return;
     }
@@ -236,9 +231,9 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
             let right = Rect::from_min_max(pos2(rect.left() + half, rect.top()), rect.max);
             let (lbg, rbg) = match row.kind {
                 RowKind::Same => (None, None),
-                RowKind::Changed => (Some(DEL_BG), Some(CHANGE_BG)),
-                RowKind::Deleted => (Some(DEL_BG), None),
-                RowKind::Inserted => (None, Some(ADD_BG)),
+                RowKind::Changed => (Some(theme::diff_deleted()), Some(theme::diff_changed())),
+                RowKind::Deleted => (Some(theme::diff_deleted()), None),
+                RowKind::Inserted => (None, Some(theme::diff_added())),
             };
             let painter = ui.painter();
             if let Some(c) = lbg {
@@ -248,7 +243,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
                 painter.rect_filled(right, 0.0, c);
             }
             if current.as_ref().is_some_and(|r| r.contains(&i)) {
-                painter.rect_filled(rect, 0.0, CURRENT);
+                painter.rect_filled(rect, 0.0, theme::diff_current());
             }
             side(
                 painter,
@@ -263,7 +258,7 @@ fn body(ui: &mut Ui, d: &DiffView, cmds: &mut Vec<Command>) {
             painter.vline(
                 right.left() + 0.5,
                 rect.y_range(),
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             // Clicking a changed row makes its hunk current.
             if resp.clicked()
@@ -286,7 +281,7 @@ fn side(p: &egui::Painter, rect: Rect, line: Option<(usize, &str)>) {
         Align2::RIGHT_CENTER,
         (n + 1).to_string(),
         theme::mono(12.0),
-        theme::GUTTER_TEXT,
+        theme::gutter_text(),
     );
     let text = text.trim_end_matches(['\n', '\r']).replace('\t', "    ");
     p.with_clip_rect(rect).text(
@@ -294,6 +289,6 @@ fn side(p: &egui::Painter, rect: Rect, line: Option<(usize, &str)>) {
         Align2::LEFT_CENTER,
         text,
         theme::mono(13.0),
-        theme::TEXT,
+        theme::text(),
     );
 }

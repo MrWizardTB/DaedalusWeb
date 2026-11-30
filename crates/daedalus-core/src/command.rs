@@ -818,6 +818,47 @@ pub enum Command {
     SettingsOk,
     /// Write the config file (effect for the app layer).
     SaveConfig,
+    /// Settings › Appearance: list user themes and font files (effect).
+    ScanAppearance,
+    AppearanceScanned(crate::themes::AppearanceScan),
+    /// Write a theme file to the themes folder (effect), then rescan.
+    SaveThemeFile(crate::themes::ThemeFile),
+    ThemeFileSaved(Result<String, String>),
+    /// Settings › Keymap: give action `action` (an `actions::action_id`) the
+    /// chord `Some("Ctrl+K")`, no shortcut `Some("")`, or its default `None`.
+    /// Edits the draft.
+    SetKeybinding {
+        action: String,
+        chord: Option<String>,
+    },
+    /// Settings › Keymap › Reset all. Edits the draft.
+    ResetKeymap,
+    /// Code › Reformat File: pipe the active editor through the first
+    /// installed formatter for its language.
+    ReformatFile,
+    /// Effect: run formatter `tool` (a `dev_tools` id) on `text`.
+    RunFormatter {
+        tab: usize,
+        version: u64,
+        tool: &'static str,
+        text: String,
+        file_name: String,
+        dir: Option<PathBuf>,
+    },
+    /// The formatter's output for tab `tab` as it was at `version`.
+    Formatted {
+        tab: usize,
+        version: u64,
+        tool: &'static str,
+        result: Result<String, String>,
+    },
+    /// Code › Lint Project / Run › Test Project: run the first installed
+    /// linter / test runner of this edition in the Run console.
+    LintProject,
+    TestProject,
+    /// Editor › Save files automatically: save every changed file that has
+    /// a path, quietly (sent by the app layer).
+    AutoSave,
     // Project index
     /// Build the search index in the background (effect for the app layer).
     IndexProject(PathBuf),

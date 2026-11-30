@@ -25,16 +25,14 @@ const PAD_LEFT: f32 = 16.0;
 const TAB_WIDTH: usize = 4;
 const TAB_STRIP_H: f32 = 34.0;
 const MINIMAP_W: f32 = 72.0;
-const CURRENT_LINE: Color32 = Color32::from_rgb(0x26, 0x28, 0x2E);
 /// Background of the line the debugger is paused on.
 const CRUMB_H: f32 = 24.0;
-const INDENT_GUIDE: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 18);
-const BRACKET_BG: Color32 = Color32::from_rgb(0x2F, 0x3A, 0x45);
-const BRACKET_BORDER: Color32 = Color32::from_rgb(0x5A, 0x6E, 0x82);
-const PAUSED_LINE: Color32 = Color32::from_rgb(0x2D, 0x43, 0x5E);
 
 pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
-    theme::set_editor_font_size(state.config.editor.font_size);
+    theme::set_editor_metrics(
+        state.config.editor.font_size,
+        state.config.editor.line_spacing,
+    );
     tab_strip(ui, state, bus);
     let Some(active) = state.active_editor else {
         empty_editor(ui, bus);
@@ -50,6 +48,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let opts = ViewOptions {
         minimap: state.config.editor.show_minimap,
         current_line: state.config.editor.highlight_current_line,
+        whitespace: state.config.editor.show_whitespace,
         take_focus: !modal_open,
     };
     let diags: &[Diagnostic] = tab
@@ -66,11 +65,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn breadcrumbs(ui: &mut Ui, state: &AppState, tab: &EditorTab, bus: &mut CommandBus) {
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), CRUMB_H), Sense::hover());
     let p = ui.painter_at(bar);
-    p.rect_filled(bar, 0.0, theme::BG_EDITOR);
+    p.rect_filled(bar, 0.0, theme::bg_editor());
     p.hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     // (label, jump line for symbols)
     let mut parts: Vec<(String, Option<usize>)> = Vec::new();
@@ -103,7 +102,7 @@ fn breadcrumbs(ui: &mut Ui, state: &AppState, tab: &EditorTab, bus: &mut Command
         .iter()
         .map(|(s, _)| {
             ui.fonts_mut(|f| {
-                f.layout_no_wrap(s.clone(), font.clone(), theme::TEXT)
+                f.layout_no_wrap(s.clone(), font.clone(), theme::text())
                     .size()
                     .x
             })
@@ -124,18 +123,18 @@ fn breadcrumbs(ui: &mut Ui, state: &AppState, tab: &EditorTab, bus: &mut Command
             Align2::LEFT_CENTER,
             "…",
             font.clone(),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         x = r.right() + 4.0;
     }
     let last = parts.len() - 1;
     for (i, (label, jump)) in parts.iter().enumerate().skip(start) {
         let color = if i == last {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else if jump.is_some() {
-            theme::TEXT
+            theme::text()
         } else {
-            theme::TEXT_SECONDARY
+            theme::text_secondary()
         };
         let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, label, font.clone(), color);
         if let Some(line) = *jump {
@@ -158,7 +157,7 @@ fn breadcrumbs(ui: &mut Ui, state: &AppState, tab: &EditorTab, bus: &mut Command
                 Align2::CENTER_CENTER,
                 "›",
                 font.clone(),
-                theme::syntax::COMMENT,
+                theme::syntax::comment(),
             );
             x += sep_w;
         }
@@ -169,11 +168,11 @@ fn tab_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let (strip, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), TAB_STRIP_H), Sense::hover());
     let p = ui.painter_at(strip);
-    p.rect_filled(strip, 0.0, theme::BG_BAR);
+    p.rect_filled(strip, 0.0, theme::bg_bar());
     p.hline(
         strip.x_range(),
         strip.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
 
     let mut x = strip.left();
@@ -181,9 +180,9 @@ fn tab_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         let active = state.active_editor == Some(i);
         let font = theme::ui_font(13.0);
         let color = if active {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else {
-            theme::TEXT_SECONDARY
+            theme::text_secondary()
         };
         let title = if tab.buffer.is_dirty() {
             format!("{} •", tab.title)
@@ -203,20 +202,20 @@ fn tab_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         let close = ui.interact(close_rect, id.with("close"), Sense::click());
 
         if active {
-            p.rect_filled(rect, 0.0, theme::BG_EDITOR);
+            p.rect_filled(rect, 0.0, theme::bg_editor());
             p.rect_filled(
                 Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
                 0.0,
                 theme::ACCENT,
             );
         } else if resp.hovered() {
-            p.rect_filled(rect, 0.0, theme::HOVER);
+            p.rect_filled(rect, 0.0, theme::hover());
         }
         icons::paint_file(
             &p,
             icons::icon_rect(pos2(rect.left() + 19.0, rect.center().y), 14.0),
             icons::for_file(&tab.title),
-            theme::ICON,
+            theme::icon(),
         );
         p.galley(
             pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
@@ -225,9 +224,9 @@ fn tab_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         );
         if active || resp.hovered() || close.hovered() {
             if close.hovered() {
-                p.rect_filled(close_rect, 3.0, theme::BG_BUTTON);
+                p.rect_filled(close_rect, 3.0, theme::bg_button());
             }
-            icons::paint(&p, close_rect.shrink(2.0), Icon::Close, theme::TEXT_DIM);
+            icons::paint(&p, close_rect.shrink(2.0), Icon::Close, theme::text_dim());
         }
         if close.clicked() || resp.middle_clicked() {
             bus.push(Command::CloseTab(i));
@@ -287,7 +286,7 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             daedalus_core::edition::product_name(),
             theme::semibold(17.0),
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
         y += 22.0;
         let summary = daedalus_core::edition::current()
@@ -298,7 +297,7 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             summary,
             theme::ui_font(12.5),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         y += 18.0 + 28.0;
     }
@@ -309,12 +308,12 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
             .interact(r, ui.scope_id().with(("empty_row", i)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.hovered() {
-            p.rect_filled(r, 6.0, theme::HOVER);
+            p.rect_filled(r, 6.0, theme::hover());
         }
         let color = if resp.hovered() {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else {
-            theme::TEXT
+            theme::text()
         };
         p.text(
             pos2(r.left() + 10.0, r.center().y),
@@ -326,7 +325,7 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
         // Key caps, right-aligned.
         let mut x = r.right() - 10.0;
         for k in keys.iter().rev() {
-            let g = p.layout_no_wrap((*k).to_owned(), theme::mono(11.0), theme::TEXT_SECONDARY);
+            let g = p.layout_no_wrap((*k).to_owned(), theme::mono(11.0), theme::text_secondary());
             let cap = Rect::from_min_max(
                 pos2(x - g.size().x - 12.0, r.center().y - 10.0),
                 pos2(x, r.center().y + 10.0),
@@ -334,11 +333,11 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
             p.rect(
                 cap,
                 4.0,
-                theme::BG_BAR,
-                Stroke::new(1.0, theme::BORDER_INPUT),
+                theme::bg_bar(),
+                Stroke::new(1.0, theme::border_input()),
                 egui::StrokeKind::Inside,
             );
-            p.galley(cap.center() - g.size() / 2.0, g, theme::TEXT_SECONDARY);
+            p.galley(cap.center() - g.size() / 2.0, g, theme::text_secondary());
             x = cap.left() - 4.0;
         }
         if keys.is_empty() {
@@ -346,7 +345,7 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
                 &p,
                 icons::icon_rect(pos2(r.right() - 16.0, r.center().y), 12.0),
                 Icon::ChevronRight,
-                theme::TEXT_DIM,
+                theme::text_dim(),
             );
         }
         if resp.clicked() {
@@ -360,6 +359,8 @@ fn empty_editor(ui: &mut Ui, bus: &mut CommandBus) {
 struct ViewOptions {
     minimap: bool,
     current_line: bool,
+    /// Editor › Show whitespace.
+    whitespace: bool,
     take_focus: bool,
 }
 
@@ -392,6 +393,7 @@ fn code_area(
     let ViewOptions {
         minimap,
         current_line,
+        whitespace: _,
         take_focus,
     } = opts;
     let buf = &tab.buffer;
@@ -515,7 +517,7 @@ fn code_area(
             painter.rect_filled(
                 Rect::from_min_size(pos2(origin.x, line_top(pl - 1)), vec2(full_w, lh())),
                 0.0,
-                PAUSED_LINE,
+                theme::paused_line(),
             );
         }
         // Current line.
@@ -523,7 +525,7 @@ fn code_area(
             painter.rect_filled(
                 Rect::from_min_size(pos2(origin.x, line_top(cursor.line)), vec2(full_w, lh())),
                 0.0,
-                CURRENT_LINE,
+                theme::current_line(),
             );
         }
 
@@ -550,7 +552,7 @@ fn code_area(
                         pos2(origin.x + PAD_LEFT + x1, line_top(l) + lh()),
                     ),
                     0.0,
-                    theme::SELECTION,
+                    theme::selection(),
                 );
             }
         }
@@ -606,7 +608,7 @@ fn code_area(
                 painter.vline(
                     x,
                     line_top(l)..=line_top(l) + lh(),
-                    Stroke::new(1.0, INDENT_GUIDE),
+                    Stroke::new(1.0, theme::indent_guide()),
                 );
             }
         }
@@ -621,8 +623,42 @@ fn code_area(
                 let content = buf.line_content(lc.line);
                 let x = origin.x + PAD_LEFT + visual_col(content, lc.col) as f32 * cw;
                 let r = Rect::from_min_size(pos2(x, line_top(lc.line) + 1.0), vec2(cw, lh() - 2.0));
-                painter.rect_filled(r, 2.0, BRACKET_BG);
-                painter.rect_stroke(r, 2.0, Stroke::new(1.0, BRACKET_BORDER), StrokeKind::Inside);
+                painter.rect_filled(r, 2.0, theme::bracket_bg());
+                painter.rect_stroke(
+                    r,
+                    2.0,
+                    Stroke::new(1.0, theme::bracket_border()),
+                    StrokeKind::Inside,
+                );
+            }
+        }
+
+        // Whitespace: a dot per space, an arrow across each tab.
+        if opts.whitespace {
+            let ws = theme::whitespace();
+            for l in first..last {
+                let mut col = 0usize;
+                for ch in buf.line_content(l).chars().take(1000) {
+                    let x = origin.x + PAD_LEFT + col as f32 * cw;
+                    let y = line_top(l) + lh() / 2.0;
+                    match ch {
+                        ' ' => {
+                            painter.circle_filled(pos2(x + cw / 2.0, y), 1.2, ws);
+                            col += 1;
+                        }
+                        '\t' => {
+                            let n = TAB_WIDTH - col % TAB_WIDTH;
+                            let x1 = x + n as f32 * cw - cw * 0.3;
+                            let s = Stroke::new(1.0, ws);
+                            painter.hline(x + cw * 0.3..=x1, y, s);
+                            painter.line_segment([pos2(x1 - 3.0, y - 3.0), pos2(x1, y)], s);
+                            painter.line_segment([pos2(x1 - 3.0, y + 3.0), pos2(x1, y)], s);
+                            col += n;
+                        }
+                        '\r' | '\n' => break,
+                        _ => col += 1,
+                    }
+                }
             }
         }
 
@@ -640,7 +676,7 @@ fn code_area(
             painter.galley(
                 pos2(origin.x + PAD_LEFT, line_top(l) + baseline_off),
                 galley,
-                theme::syntax::PLAIN,
+                theme::syntax::plain(),
             );
         }
 
@@ -706,7 +742,7 @@ fn code_area(
             Rect::from_min_size(pos2(caret_x - 1.0, line_top(cursor.line)), vec2(2.0, lh()));
         let blink_on = ui.input(|i| (i.time * 1.6).fract() < 0.6);
         if resp.has_focus() && blink_on || !resp.has_focus() && take_focus {
-            painter.rect_filled(caret, 0.0, theme::TEXT_EMPHASIS);
+            painter.rect_filled(caret, 0.0, theme::text_emphasis());
         }
         if resp.has_focus() {
             ui.ctx()
@@ -782,11 +818,11 @@ fn code_area(
 
     // Gutter (outside the scroll area so it never scrolls horizontally).
     let gp = ui.painter_at(gutter);
-    gp.rect_filled(gutter, 0.0, theme::BG_EDITOR);
+    gp.rect_filled(gutter, 0.0, theme::bg_editor());
     gp.vline(
         gutter.right() + 0.5,
         gutter.y_range(),
-        Stroke::new(1.0, theme::BG_BAR),
+        Stroke::new(1.0, theme::bg_bar()),
     );
     let first = ((offset_y - PAD_TOP) / lh()).floor().max(0.0) as usize;
     let visible = (area.height() / lh()).ceil() as usize + 2;
@@ -831,9 +867,9 @@ fn code_area(
         let bp_center = pos2(gutter.left() + 11.0, y);
         if let Some((_, enabled, verified)) = breaks.iter().find(|(bl, _, _)| *bl == l + 1) {
             let red = if *verified == Some(false) {
-                theme::ERROR.gamma_multiply(0.45)
+                theme::error().gamma_multiply(0.45)
             } else {
-                theme::ERROR
+                theme::error()
             };
             if *enabled {
                 gp.circle_filled(bp_center, 5.5, red);
@@ -841,7 +877,7 @@ fn code_area(
                 gp.circle_stroke(bp_center, 5.0, Stroke::new(1.5, red));
             }
         } else if hover_line == Some(l) && tab.path.is_some() {
-            gp.circle_filled(bp_center, 5.0, theme::ERROR.gamma_multiply(0.3));
+            gp.circle_filled(bp_center, 5.0, theme::error().gamma_multiply(0.3));
         }
         if paused == Some(l + 1) {
             gp.text(
@@ -849,7 +885,7 @@ fn code_area(
                 Align2::CENTER_CENTER,
                 "➜",
                 theme::semibold(12.0),
-                theme::INFO,
+                theme::info(),
             );
         }
         // Bookmark at the gutter's left edge: digit badge or star.
@@ -863,7 +899,7 @@ fn code_area(
                         Align2::CENTER_CENTER,
                         d.to_string(),
                         theme::semibold(10.0),
-                        theme::BG_EDITOR,
+                        theme::bg_editor(),
                     );
                 }
                 None => {
@@ -883,10 +919,10 @@ fn code_area(
             .map(|d| d.severity)
             .min();
         let color = match worst {
-            Some(Severity::Error) => theme::ERROR,
-            Some(Severity::Warning) => theme::WARNING,
-            _ if l == cursor.line => theme::TEXT_SECONDARY,
-            _ => theme::GUTTER_TEXT,
+            Some(Severity::Error) => theme::error(),
+            Some(Severity::Warning) => theme::warning(),
+            _ if l == cursor.line => theme::text_secondary(),
+            _ => theme::gutter_text(),
         };
         gp.text(
             pos2(gutter.right() - 12.0, y),
@@ -910,14 +946,14 @@ fn code_area(
 pub fn highlight_color(h: Highlight) -> egui::Color32 {
     use theme::syntax as c;
     match h {
-        Highlight::Plain => c::PLAIN,
-        Highlight::Keyword => c::KEYWORD,
-        Highlight::String => c::STRING,
-        Highlight::Comment => c::COMMENT,
-        Highlight::Function => c::FUNCTION,
-        Highlight::Number => c::NUMBER,
-        Highlight::Type | Highlight::Constant => c::TYPE,
-        Highlight::Annotation => c::ANNOTATION,
+        Highlight::Plain => c::plain(),
+        Highlight::Keyword => c::keyword(),
+        Highlight::String => c::string(),
+        Highlight::Comment => c::comment(),
+        Highlight::Function => c::function(),
+        Highlight::Number => c::number(),
+        Highlight::Type | Highlight::Constant => c::ty(),
+        Highlight::Annotation => c::annotation(),
     }
 }
 
@@ -1066,14 +1102,14 @@ const POPUP_W: f32 = 460.0;
 
 fn badge_color(kind: ItemKind) -> Color32 {
     match kind {
-        ItemKind::Method | ItemKind::Function | ItemKind::Constructor => theme::syntax::FUNCTION,
+        ItemKind::Method | ItemKind::Function | ItemKind::Constructor => theme::syntax::function(),
         ItemKind::Class | ItemKind::Interface | ItemKind::Enum | ItemKind::Module => {
-            theme::syntax::TYPE
+            theme::syntax::ty()
         }
-        ItemKind::Field | ItemKind::Property | ItemKind::Variable => theme::syntax::NUMBER,
-        ItemKind::Constant | ItemKind::EnumMember => theme::syntax::TYPE,
-        ItemKind::Keyword => theme::syntax::KEYWORD,
-        _ => theme::TEXT_SECONDARY,
+        ItemKind::Field | ItemKind::Property | ItemKind::Variable => theme::syntax::number(),
+        ItemKind::Constant | ItemKind::EnumMember => theme::syntax::ty(),
+        ItemKind::Keyword => theme::syntax::keyword(),
+        _ => theme::text_secondary(),
     }
 }
 
@@ -1100,15 +1136,15 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(theme::BG_BAR)
-                    .stroke(Stroke::new(1.0, theme::BORDER_INPUT))
+                    .fill(theme::bg_bar())
+                    .stroke(Stroke::new(1.0, theme::border_input()))
                     .corner_radius(4)
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(text)
                                 .font(theme::ui_font(12.0))
-                                .color(theme::TEXT_SECONDARY),
+                                .color(theme::text_secondary()),
                         );
                     });
             });
@@ -1130,8 +1166,8 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(theme::BG_BAR)
-                    .stroke(Stroke::new(1.0, theme::BORDER_INPUT))
+                    .fill(theme::bg_bar())
+                    .stroke(Stroke::new(1.0, theme::border_input()))
                     .corner_radius(6)
                     .inner_margin(egui::Margin::same(4))
                     .shadow(ctx.global_style().visuals.popup_shadow)
@@ -1150,15 +1186,15 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
                                 ui.allocate_exact_size(vec2(POPUP_W, POPUP_ROW_H), Sense::click());
                             let p = ui.painter();
                             if row == c.selected {
-                                p.rect_filled(r, 4.0, theme::SELECTION);
+                                p.rect_filled(r, 4.0, theme::selection());
                             } else if resp.hovered() {
-                                p.rect_filled(r, 4.0, theme::HOVER);
+                                p.rect_filled(r, 4.0, theme::hover());
                             }
                             let badge = Rect::from_center_size(
                                 pos2(r.left() + 13.0, r.center().y),
                                 vec2(16.0, 16.0),
                             );
-                            p.rect_filled(badge, 3.0, theme::BG_BUTTON);
+                            p.rect_filled(badge, 3.0, theme::bg_button());
                             p.text(
                                 badge.center(),
                                 Align2::CENTER_CENTER,
@@ -1183,19 +1219,19 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
                             job.append(
                                 &item.label[..split],
                                 0.0,
-                                egui::TextFormat::simple(theme::mono(13.0), theme::INFO),
+                                egui::TextFormat::simple(theme::mono(13.0), theme::info()),
                             );
                             job.append(
                                 &item.label[split..],
                                 0.0,
-                                egui::TextFormat::simple(theme::mono(13.0), theme::TEXT_EMPHASIS),
+                                egui::TextFormat::simple(theme::mono(13.0), theme::text_emphasis()),
                             );
                             let g = ui.fonts_mut(|f| f.layout_job(job));
                             let label_w = g.size().x;
                             p.galley(
                                 pos2(r.left() + 28.0, r.center().y - g.size().y / 2.0),
                                 g,
-                                theme::TEXT,
+                                theme::text(),
                             );
                             if !item.detail.is_empty() {
                                 let room = POPUP_W - 28.0 - label_w - 24.0;
@@ -1211,7 +1247,7 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
                                         Align2::RIGHT_CENTER,
                                         d,
                                         theme::ui_font(12.0),
-                                        theme::TEXT_DIM,
+                                        theme::text_dim(),
                                     );
                                 }
                             }
@@ -1237,7 +1273,7 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
                             Align2::LEFT_CENTER,
                             hint,
                             theme::ui_font(11.0),
-                            theme::TEXT_DIM,
+                            theme::text_dim(),
                         );
                     });
             });
@@ -1259,7 +1295,7 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
         job.append(
             &seg(0, a),
             0.0,
-            egui::TextFormat::simple(theme::mono(12.0), theme::TEXT),
+            egui::TextFormat::simple(theme::mono(12.0), theme::text()),
         );
         job.append(
             &seg(a, b),
@@ -1269,7 +1305,7 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
         job.append(
             &seg(b, chars.len()),
             0.0,
-            egui::TextFormat::simple(theme::mono(12.0), theme::TEXT),
+            egui::TextFormat::simple(theme::mono(12.0), theme::text()),
         );
         let g = ui.fonts_mut(|f| f.layout_job(job));
         let pos = pos2(
@@ -1284,8 +1320,8 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(theme::BG_BAR)
-                    .stroke(Stroke::new(1.0, theme::BORDER_INPUT))
+                    .fill(theme::bg_bar())
+                    .stroke(Stroke::new(1.0, theme::border_input()))
                     .corner_radius(4)
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
@@ -1306,8 +1342,8 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(theme::BG_BAR)
-                    .stroke(Stroke::new(1.0, theme::BORDER_INPUT))
+                    .fill(theme::bg_bar())
+                    .stroke(Stroke::new(1.0, theme::border_input()))
                     .corner_radius(6)
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .shadow(ctx.global_style().visuals.popup_shadow)
@@ -1318,7 +1354,7 @@ fn insight_popups(ui: &Ui, state: &AppState, tab: &EditorTab, caret: Rect, bus: 
                             egui::Label::new(
                                 egui::RichText::new(text)
                                     .font(theme::mono(12.0))
-                                    .color(theme::TEXT),
+                                    .color(theme::text()),
                             )
                             .wrap(),
                         );
@@ -1388,11 +1424,11 @@ fn minimap_ui(
     viewport_h: f32,
 ) -> Option<f32> {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, theme::BG_EDITOR);
+    p.rect_filled(rect, 0.0, theme::bg_editor());
     p.vline(
         rect.left() + 0.5,
         rect.y_range(),
-        Stroke::new(1.0, theme::BG_BAR),
+        Stroke::new(1.0, theme::bg_bar()),
     );
     let inner = rect.shrink2(vec2(14.0, 8.0));
     let lines = buf.len_lines().max(1);
@@ -1418,7 +1454,7 @@ fn minimap_ui(
                     pos2(x1.max(x0 + 1.0), y + (step_px - 1.0).max(1.0)),
                 ),
                 0.0,
-                theme::BG_BAR,
+                theme::bg_bar(),
             );
         }
         y += step_px;

@@ -29,7 +29,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         ui.painter().vline(
             c.right() + 0.5,
             c.y_range(),
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::border()),
         );
     }
     let session = state.debug.session.as_ref();
@@ -49,7 +49,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn split(ui: &mut Ui, r: Rect) -> (Ui, Ui) {
     let mid = r.top() + r.height() * 0.5;
     ui.painter()
-        .hline(r.x_range(), mid + 0.5, Stroke::new(1.0, theme::BORDER));
+        .hline(r.x_range(), mid + 0.5, Stroke::new(1.0, theme::border()));
     let a = Rect::from_min_max(r.min, pos2(r.right(), mid));
     let b = Rect::from_min_max(pos2(r.left(), mid + 1.0), r.max);
     let mut top = ui.new_child(egui::UiBuilder::new().max_rect(a));
@@ -66,7 +66,7 @@ fn header(ui: &mut Ui, text: &str) {
         Align2::LEFT_CENTER,
         text,
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
 }
 
@@ -74,14 +74,14 @@ fn tool(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool, color: egui::Color32
     let (r, resp) = ui.allocate_exact_size(vec2(26.0, 24.0), Sense::click());
     let resp = resp.on_hover_text(tip);
     if enabled && resp.hovered() {
-        ui.painter().rect_filled(r, 4.0, theme::BG_BUTTON);
+        ui.painter().rect_filled(r, 4.0, theme::bg_button());
     }
     ui.painter().text(
         r.center(),
         Align2::CENTER_CENTER,
         glyph,
         theme::ui_font(14.0),
-        if enabled { color } else { theme::TEXT_DIM },
+        if enabled { color } else { theme::text_dim() },
     );
     enabled && resp.clicked()
 }
@@ -90,7 +90,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
     ui.painter().hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut t = ui.new_child(
         egui::UiBuilder::new()
@@ -124,22 +124,22 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
     } else {
         "Debug (Shift+F9)"
     };
-    if tool(&mut t, "▶", resume_tip, paused || !live, theme::SUCCESS) {
+    if tool(&mut t, "▶", resume_tip, paused || !live, theme::success()) {
         act(bus, DebugAction::Continue);
     }
-    if tool(&mut t, "❚❚", "Pause", running, theme::TEXT_EMPHASIS) {
+    if tool(&mut t, "❚❚", "Pause", running, theme::text_emphasis()) {
         act(bus, DebugAction::Pause);
     }
-    if tool(&mut t, "↷", "Step Over (F8)", paused, theme::INFO) {
+    if tool(&mut t, "↷", "Step Over (F8)", paused, theme::info()) {
         act(bus, DebugAction::StepOver);
     }
-    if tool(&mut t, "↧", "Step Into (F7)", paused, theme::INFO) {
+    if tool(&mut t, "↧", "Step Into (F7)", paused, theme::info()) {
         act(bus, DebugAction::StepInto);
     }
-    if tool(&mut t, "↥", "Step Out (Shift+F8)", paused, theme::INFO) {
+    if tool(&mut t, "↥", "Step Out (Shift+F8)", paused, theme::info()) {
         act(bus, DebugAction::StepOut);
     }
-    if tool(&mut t, "■", "Stop", live, theme::ERROR) {
+    if tool(&mut t, "■", "Stop", live, theme::error()) {
         act(bus, DebugAction::Stop);
     }
     t.add_space(12.0);
@@ -168,9 +168,9 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
         status,
         theme::ui_font(12.0),
         if paused {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else {
-            theme::TEXT_SECONDARY
+            theme::text_secondary()
         },
     );
 }
@@ -191,10 +191,10 @@ fn frames(ui: &mut Ui, s: Option<&DebugSession>, bus: &mut CommandBus) {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 if i == s.selected_frame {
                     ui.painter()
-                        .rect_filled(r.shrink2(vec2(4.0, 0.0)), 3.0, theme::SELECTION);
+                        .rect_filled(r.shrink2(vec2(4.0, 0.0)), 3.0, theme::selection());
                 } else if resp.hovered() {
                     ui.painter()
-                        .rect_filled(r.shrink2(vec2(4.0, 0.0)), 3.0, theme::HOVER);
+                        .rect_filled(r.shrink2(vec2(4.0, 0.0)), 3.0, theme::hover());
                 }
                 let file = f
                     .path
@@ -211,7 +211,7 @@ fn frames(ui: &mut Ui, s: Option<&DebugSession>, bus: &mut CommandBus) {
                     Align2::LEFT_CENTER,
                     text,
                     theme::mono(12.0),
-                    theme::TEXT_EMPHASIS,
+                    theme::text_emphasis(),
                 );
                 if resp.clicked() {
                     act(bus, DebugAction::SelectFrame(i));
@@ -240,7 +240,7 @@ fn breakpoints(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 if resp.hovered() {
-                    ui.painter().rect_filled(r, 0.0, theme::HOVER);
+                    ui.painter().rect_filled(r, 0.0, theme::hover());
                 }
                 let dot = pos2(r.left() + 16.0, r.center().y);
                 let dot_r = ui
@@ -251,10 +251,10 @@ fn breakpoints(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     )
                     .on_hover_text("Enable / disable");
                 if b.enabled {
-                    ui.painter().circle_filled(dot, 4.5, theme::ERROR);
+                    ui.painter().circle_filled(dot, 4.5, theme::error());
                 } else {
                     ui.painter()
-                        .circle_stroke(dot, 4.0, Stroke::new(1.5, theme::ERROR));
+                        .circle_stroke(dot, 4.0, Stroke::new(1.5, theme::error()));
                 }
                 let rel = b.path.strip_prefix(&root).unwrap_or(&b.path);
                 let name = rel.file_name().unwrap_or_default().to_string_lossy();
@@ -264,9 +264,9 @@ fn breakpoints(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     format!("{name}:{}", b.line),
                     theme::mono(12.0),
                     if b.enabled {
-                        theme::TEXT_EMPHASIS
+                        theme::text_emphasis()
                     } else {
-                        theme::TEXT_DIM
+                        theme::text_dim()
                     },
                 );
                 let extra = match (&b.condition, b.enabled, b.verified) {
@@ -281,7 +281,7 @@ fn breakpoints(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                         Align2::LEFT_CENTER,
                         extra,
                         theme::ui_font(12.0),
-                        theme::TEXT_DIM,
+                        theme::text_dim(),
                     );
                 }
                 if dot_r.clicked() {
@@ -290,7 +290,7 @@ fn breakpoints(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     act(bus, DebugAction::OpenBreakpoint(i));
                 }
                 resp.context_menu(|ui| {
-                    ui.label(RichText::new("Condition").color(theme::TEXT_SECONDARY));
+                    ui.label(RichText::new("Condition").color(theme::text_secondary()));
                     let id = ui.make_persistent_id(("bp_cond", i));
                     let mut text: String = ui
                         .data(|d| d.get_temp(id))
@@ -325,7 +325,7 @@ fn breakpoints(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn dim(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        widgets::text(ui, text, theme::ui_font(12.0), theme::TEXT_DIM);
+        widgets::text(ui, text, theme::ui_font(12.0), theme::text_dim());
     });
 }
 
@@ -370,7 +370,7 @@ fn var_rows(
     for v in vars {
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(r, 0.0, theme::HOVER);
+            ui.painter().rect_filled(r, 0.0, theme::hover());
         }
         let x = r.left() + 10.0 + depth as f32 * 14.0;
         let open = s.expanded.contains(&v.reference);
@@ -380,7 +380,7 @@ fn var_rows(
                 Align2::CENTER_CENTER,
                 if open { "▾" } else { "▸" },
                 theme::ui_font(10.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         }
         let n = ui.painter().text(
@@ -388,7 +388,7 @@ fn var_rows(
             Align2::LEFT_CENTER,
             &v.name,
             theme::mono(12.0),
-            theme::syntax::NUMBER,
+            theme::syntax::number(),
         );
         let value = widgets::elide(
             ui,
@@ -401,7 +401,7 @@ fn var_rows(
             Align2::LEFT_CENTER,
             value,
             theme::mono(12.0),
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
         let resp = if v.ty.is_empty() {
             resp
@@ -423,19 +423,19 @@ fn watches(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     for (i, w) in state.debug.watches.iter().enumerate() {
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(r, 0.0, theme::HOVER);
+            ui.painter().rect_filled(r, 0.0, theme::hover());
         }
         let n = ui.painter().text(
             pos2(r.left() + 10.0, r.center().y),
             Align2::LEFT_CENTER,
             &w.expr,
             theme::mono(12.0),
-            theme::syntax::NUMBER,
+            theme::syntax::number(),
         );
         let (text, color) = match &w.value {
-            Some(Ok(v)) => (v.clone(), theme::TEXT_EMPHASIS),
-            Some(Err(e)) => (e.clone(), theme::ERROR),
-            None => ("—".into(), theme::TEXT_DIM),
+            Some(Ok(v)) => (v.clone(), theme::text_emphasis()),
+            Some(Err(e)) => (e.clone(), theme::error()),
+            None => ("—".into(), theme::text_dim()),
         };
         let text = widgets::elide(
             ui,
@@ -503,11 +503,11 @@ fn console(ui: &mut Ui, s: Option<&DebugSession>, bus: &mut CommandBus) {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (cat, text) in &s.console {
                 let color = match cat.as_str() {
-                    "stderr" => theme::ERROR,
-                    "dim" | "console" | "important" => theme::TEXT_SECONDARY,
-                    "input" => theme::INFO,
-                    "result" => theme::TEXT_EMPHASIS,
-                    _ => theme::TEXT,
+                    "stderr" => theme::error(),
+                    "dim" | "console" | "important" => theme::text_secondary(),
+                    "input" => theme::info(),
+                    "result" => theme::text_emphasis(),
+                    _ => theme::text(),
                 };
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);

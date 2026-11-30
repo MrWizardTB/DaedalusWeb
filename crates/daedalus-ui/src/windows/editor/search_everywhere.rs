@@ -107,11 +107,11 @@ fn refresh(st: &mut SearchState, state: &AppState) {
 
 fn badge_color(badge: char) -> Color32 {
     match badge {
-        'C' => theme::syntax::KEYWORD,
-        'f' => theme::syntax::FUNCTION,
-        'F' => theme::SUCCESS,
+        'C' => theme::syntax::keyword(),
+        'f' => theme::syntax::function(),
+        'F' => theme::success(),
         'A' => theme::ACCENT,
-        _ => theme::TEXT_SECONDARY,
+        _ => theme::text_secondary(),
     }
 }
 
@@ -155,8 +155,8 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
         .backdrop_color(Color32::from_black_alpha(90))
         .frame(
             Frame::new()
-                .fill(theme::BG_BAR)
-                .stroke(Stroke::new(1.0, theme::BORDER_INPUT))
+                .fill(theme::bg_bar())
+                .stroke(Stroke::new(1.0, theme::border_input()))
                 .corner_radius(10)
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 24],
@@ -197,7 +197,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
 fn separator(ui: &mut Ui, width: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
     ui.painter()
-        .hline(r.x_range(), r.center().y, Stroke::new(1.0, theme::BORDER));
+        .hline(r.x_range(), r.center().y, Stroke::new(1.0, theme::border()));
 }
 
 fn header(ui: &mut Ui, st: &mut SearchState, width: f32) {
@@ -208,12 +208,12 @@ fn header(ui: &mut Ui, st: &mut SearchState, width: f32) {
             ui.set_min_size(vec2(width, 48.0));
             ui.add_space(14.0);
             let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-            icons::paint(ui.painter(), r, Icon::Search, theme::TEXT_SECONDARY);
+            icons::paint(ui.painter(), r, Icon::Search, theme::text_secondary());
             ui.add_space(10.0);
             let right_w = 190.0;
             let edit = egui::TextEdit::singleline(&mut st.query)
                 .font(theme::ui_font(15.0))
-                .text_color(theme::TEXT_EMPHASIS)
+                .text_color(theme::text_emphasis())
                 .hint_text("Type to search classes, files, symbols, actions, settings")
                 .frame(egui::Frame::NONE)
                 .desired_width(ui.available_width() - right_w);
@@ -227,11 +227,11 @@ fn header(ui: &mut Ui, st: &mut SearchState, width: f32) {
                     ui,
                     "Search Everywhere",
                     theme::ui_font(13.0),
-                    theme::TEXT_DIM,
+                    theme::text_dim(),
                 );
                 ui.add_space(8.0);
                 let (r, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
-                ui.painter().rect_filled(r, 0.0, theme::BORDER_INPUT);
+                ui.painter().rect_filled(r, 0.0, theme::border_input());
             });
         },
     );
@@ -282,7 +282,7 @@ fn results(
                         "Nothing found"
                     },
                     theme::ui_font(13.0),
-                    theme::TEXT_DIM,
+                    theme::text_dim(),
                 );
                 return;
             }
@@ -299,12 +299,12 @@ fn results(
                             ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
                         let selected = i == st.selected;
                         if selected {
-                            ui.painter().rect_filled(rect, 0.0, theme::SELECTION);
+                            ui.painter().rect_filled(rect, 0.0, theme::selection());
                             if keyboard_moved {
                                 ui.scroll_to_rect(rect, None);
                             }
                         } else if resp.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+                            ui.painter().rect_filled(rect, 0.0, theme::hover());
                         }
                         row(ui, rect, r, selected);
                         if resp.clicked() {
@@ -334,18 +334,18 @@ fn row(ui: &Ui, rect: egui::Rect, r: &Ranked, selected: bool) {
         Align2::RIGHT_CENTER,
         &c.detail,
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let base = if selected {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::TEXT
+        theme::text()
     };
     let mut job = LayoutJob::default();
     for (i, ch) in c.label.chars().enumerate() {
         let hit = r.matched.positions.contains(&i);
         let fmt = if hit {
-            TextFormat::simple(theme::semibold(13.0), theme::TEXT_EMPHASIS)
+            TextFormat::simple(theme::semibold(13.0), theme::text_emphasis())
         } else {
             TextFormat::simple(theme::ui_font(13.0), base)
         };
@@ -376,11 +376,11 @@ fn footer(ui: &mut Ui, width: f32) {
                 ui,
                 "↑↓ to navigate · Enter to open",
                 small.clone(),
-                theme::TEXT_DIM,
+                theme::text_dim(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
-                widgets::text(ui, "Tab switches category", small, theme::TEXT_DIM);
+                widgets::text(ui, "Tab switches category", small, theme::text_dim());
             });
         },
     );

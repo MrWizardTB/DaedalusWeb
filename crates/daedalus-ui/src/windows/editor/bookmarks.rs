@@ -25,11 +25,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let full = ui.available_rect_before_wrap();
     let p = ui.painter().clone();
     let head = Rect::from_min_size(full.min, vec2(full.width(), HEAD_H));
-    p.rect_filled(head, 0.0, theme::BG_BAR);
+    p.rect_filled(head, 0.0, theme::bg_bar());
     p.hline(
         head.x_range(),
         head.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     p.text(
         pos2(head.left() + 12.0, head.center().y),
@@ -44,14 +44,14 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             .interact(r, ui.scope_id().with(("bm_head", glyph)), Sense::click())
             .on_hover_text(tip);
         if resp.hovered() {
-            ui.painter().rect_filled(r, 3.0, theme::HOVER);
+            ui.painter().rect_filled(r, 3.0, theme::hover());
         }
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             glyph,
             theme::ui_font(14.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         resp
     };
@@ -87,7 +87,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     p.hline(
         foot.x_range(),
         foot.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let n = state.bookmarks.len();
     let numbered = state.bookmarks.iter().filter(|b| b.digit.is_some()).count();
@@ -99,7 +99,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             if n == 1 { "" } else { "s" }
         ),
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
 
     let body = Rect::from_min_max(
@@ -119,7 +119,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.allocate_rect(full, Sense::hover());
         return;
@@ -160,7 +160,7 @@ fn group_label(ui: &mut Ui, text: &str, gap: bool) {
         Align2::LEFT_CENTER,
         text,
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
 }
 
@@ -170,7 +170,7 @@ fn row(ui: &mut Ui, state: &AppState, i: usize, bus: &mut CommandBus) {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(r, 0.0, theme::HOVER);
+        p.rect_filled(r, 0.0, theme::hover());
     }
     let badge = Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(18.0, 18.0));
     match bm.digit {
@@ -181,17 +181,17 @@ fn row(ui: &mut Ui, state: &AppState, i: usize, bus: &mut CommandBus) {
                 Align2::CENTER_CENTER,
                 d.to_string(),
                 theme::semibold(11.0),
-                theme::BG_EDITOR,
+                theme::bg_editor(),
             );
         }
         None => {
-            p.rect_filled(badge, 4.0, theme::BG_BUTTON);
+            p.rect_filled(badge, 4.0, theme::bg_button());
             p.text(
                 badge.center(),
                 Align2::CENTER_CENTER,
                 "★",
                 theme::ui_font(11.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         }
     }
@@ -201,7 +201,7 @@ fn row(ui: &mut Ui, state: &AppState, i: usize, bus: &mut CommandBus) {
         Align2::RIGHT_CENTER,
         &line,
         theme::mono(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let room = lr.left() - badge.right() - 22.0;
     let label = crate::widgets::elide(ui, &bm.label, theme::ui_font(13.0), room);
@@ -210,7 +210,7 @@ fn row(ui: &mut Ui, state: &AppState, i: usize, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         label,
         theme::ui_font(13.0),
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
     let tip = format!("{}:{}", bm.path.display(), bm.line + 1);
     let resp = resp.on_hover_text(tip);

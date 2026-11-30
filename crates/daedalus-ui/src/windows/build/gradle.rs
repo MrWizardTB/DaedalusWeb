@@ -22,11 +22,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let g = &state.gradle;
     let p = ui.painter().clone();
     let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_H));
-    p.rect_filled(bar, 0.0, theme::BG_BAR);
+    p.rect_filled(bar, 0.0, theme::bg_bar());
     p.hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let t = p.text(
         pos2(bar.left() + 12.0, bar.center().y),
@@ -46,7 +46,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.allocate_rect(full, Sense::hover());
         return;
@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         &info.name,
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let button = |ui: &mut Ui, x: f32, glyph: &str, tip: &str| {
         let r = Rect::from_center_size(pos2(x, bar.center().y), vec2(22.0, 22.0));
@@ -64,14 +64,14 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             .interact(r, ui.scope_id().with(("gradle_bar", glyph)), Sense::click())
             .on_hover_text(tip);
         if resp.hovered() {
-            ui.painter().rect_filled(r, 3.0, theme::HOVER);
+            ui.painter().rect_filled(r, 3.0, theme::hover());
         }
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             glyph,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         resp.clicked()
     };
@@ -104,7 +104,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     p.hline(
         foot.x_range(),
         foot.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let ours = state.run.config_name.starts_with("gradle ");
     let busy = ours && state.run.status == RunStatus::Running;
@@ -117,9 +117,9 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     };
     let dot = match (&state.run.status, ours) {
         (RunStatus::Running, true) => theme::ACCENT,
-        (RunStatus::Finished { success: false, .. }, true) => theme::ERROR,
-        (_, true) => theme::SUCCESS,
-        _ => theme::TEXT_DIM,
+        (RunStatus::Finished { success: false, .. }, true) => theme::error(),
+        (_, true) => theme::success(),
+        _ => theme::text_dim(),
     };
     let d = p.text(
         pos2(foot.left() + 12.0, foot.center().y),
@@ -133,7 +133,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         last,
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let daemon = if busy { "Daemon: busy" } else { "Daemon: idle" };
     let dm = p.text(
@@ -141,7 +141,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         daemon,
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let versions = format!(
         "Gradle {} · JDK {}",
@@ -156,7 +156,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::RIGHT_CENTER,
             versions,
             theme::ui_font(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
 
@@ -176,7 +176,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     task_tree(&mut tui, state, bus);
     if ours {
         let c = Rect::from_min_max(pos2(body.left(), tree.bottom()), body.max);
-        p.hline(c.x_range(), c.top() + 0.5, Stroke::new(1.0, theme::BORDER));
+        p.hline(
+            c.x_range(),
+            c.top() + 0.5,
+            Stroke::new(1.0, theme::border()),
+        );
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(c.shrink2(vec2(0.0, 1.0))));
         cui.set_clip_rect(c);
         crate::windows::main_window::run_console(&mut cui, state);
@@ -195,9 +199,9 @@ pub(crate) fn row(
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let p = ui.painter();
     if selected {
-        p.rect_filled(r.shrink2(vec2(6.0, 0.0)), 3.0, theme::SELECTION);
+        p.rect_filled(r.shrink2(vec2(6.0, 0.0)), 3.0, theme::selection());
     } else if resp.hovered() {
-        p.rect_filled(r.shrink2(vec2(6.0, 0.0)), 3.0, theme::HOVER);
+        p.rect_filled(r.shrink2(vec2(6.0, 0.0)), 3.0, theme::hover());
     }
     let x = r.left() + 14.0 + depth as f32 * 16.0;
     if let Some(open) = chevron {
@@ -206,7 +210,7 @@ pub(crate) fn row(
             Align2::CENTER_CENTER,
             if open { "▾" } else { "▸" },
             theme::ui_font(11.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
     }
     let n = p.text(
@@ -215,9 +219,9 @@ pub(crate) fn row(
         label,
         theme::ui_font(13.0),
         if selected {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else {
-            theme::TEXT
+            theme::text()
         },
     );
     if !detail.is_empty() && n.right() + 60.0 < r.right() {
@@ -228,7 +232,7 @@ pub(crate) fn row(
             Align2::LEFT_CENTER,
             d,
             theme::ui_font(11.5),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
     resp

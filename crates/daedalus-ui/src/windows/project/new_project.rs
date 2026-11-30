@@ -42,11 +42,11 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
         |ui| {
             let full = ui.max_rect();
             let nav = Rect::from_min_size(full.min, vec2(STEPPER_W, full.height()));
-            ui.painter().rect_filled(nav, 0.0, theme::BG_BAR);
+            ui.painter().rect_filled(nav, 0.0, theme::bg_bar());
             ui.painter().vline(
                 nav.right() + 0.5,
                 nav.y_range(),
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             let mut nav_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -72,7 +72,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             ui.painter().hline(
                 footer.x_range(),
                 footer.top() + 0.5,
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             let mut foot = ui.new_child(
                 egui::UiBuilder::new()
@@ -159,16 +159,16 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
         let c = pos2(rect.left() + 10.0, rect.center().y);
         let p = ui.painter();
         let (fill, text) = match i.cmp(&current) {
-            std::cmp::Ordering::Less => (Some(theme::SUCCESS), theme::TEXT_SECONDARY),
-            std::cmp::Ordering::Equal => (Some(theme::ACCENT), theme::TEXT_EMPHASIS),
-            std::cmp::Ordering::Greater => (None, theme::TEXT_SECONDARY),
+            std::cmp::Ordering::Less => (Some(theme::success()), theme::text_secondary()),
+            std::cmp::Ordering::Equal => (Some(theme::ACCENT), theme::text_emphasis()),
+            std::cmp::Ordering::Greater => (None, theme::text_secondary()),
         };
         match fill {
             Some(f) => {
                 p.circle_filled(c, 10.0, f);
             }
             None => {
-                p.circle_stroke(c, 9.5, Stroke::new(1.0, theme::BORDER_BUTTON));
+                p.circle_stroke(c, 9.5, Stroke::new(1.0, theme::border_button()));
             }
         }
         if i < current {
@@ -177,7 +177,7 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
                 c + vec2(-1.2, 3.2),
                 c + vec2(4.0, -3.2),
             ];
-            p.add(egui::Shape::line(pts, Stroke::new(1.8, theme::BG_EDITOR)));
+            p.add(egui::Shape::line(pts, Stroke::new(1.8, theme::bg_editor())));
         } else {
             p.text(
                 c,
@@ -185,9 +185,9 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
                 (i + 1).to_string(),
                 theme::semibold(11.0),
                 if fill.is_some() {
-                    theme::BG_EDITOR
+                    theme::bg_editor()
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::text_secondary()
                 },
             );
         }
@@ -216,7 +216,7 @@ fn stepper(ui: &mut Ui, w: &WizardState) {
 
 fn info_card(ui: &mut Ui, text: &str) {
     egui::Frame::new()
-        .fill(theme::BG_CARD)
+        .fill(theme::bg_card())
         .corner_radius(6)
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
@@ -225,7 +225,7 @@ fn info_card(ui: &mut Ui, text: &str) {
                 egui::Label::new(
                     egui::RichText::new(text)
                         .font(theme::ui_font(12.0))
-                        .color(theme::TEXT_SECONDARY),
+                        .color(theme::text_secondary()),
                 )
                 .wrap(),
             );
@@ -254,9 +254,9 @@ fn side_row(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     let bg = if selected {
-        Some(theme::SELECTION)
+        Some(theme::selection())
     } else if resp.hovered() {
-        Some(theme::HOVER)
+        Some(theme::hover())
     } else {
         None
     };
@@ -268,7 +268,7 @@ fn side_row(
         ui.painter(),
         icons::icon_rect(pos2(x + 7.0, rect.center().y), 14.0),
         icon,
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ui.painter().text(
         pos2(x + 20.0, rect.center().y),
@@ -276,9 +276,9 @@ fn side_row(
         label,
         theme::ui_font(13.0),
         if selected {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else {
-            theme::TEXT
+            theme::text()
         },
     );
     resp
@@ -286,7 +286,7 @@ fn side_row(
 
 fn group_header(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
-    widgets::text(ui, text, theme::semibold(11.0), theme::TEXT_DIM);
+    widgets::text(ui, text, theme::semibold(11.0), theme::text_dim());
     ui.add_space(2.0);
 }
 
@@ -297,7 +297,7 @@ fn templates(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
     ui.painter().vline(
         side.right() + 10.5,
         side.y_range(),
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
 
     let mut s = ui.new_child(
@@ -359,11 +359,11 @@ fn templates(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
                     ui,
                     "No templates match.",
                     theme::ui_font(13.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
             }
             for (lang, list) in groups {
-                widgets::text(ui, lang, theme::ui_font(11.0), theme::TEXT_SECONDARY);
+                widgets::text(ui, lang, theme::ui_font(11.0), theme::text_secondary());
                 for t in list {
                     let selected = !w.generic && w.spec.template == t;
                     let r = side_row(ui, ("tpl", t), lang_icon(lang), t.title(), selected, 6.0);
@@ -410,19 +410,19 @@ fn seg_button(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
         theme::ui_font(12.5)
     };
     let fg = if on {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::TEXT
+        theme::text()
     };
     let galley = ui.painter().layout_no_wrap(text.into(), font, fg);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(22.0, 12.0), Sense::click());
     let p = ui.painter();
     let bg = if on {
-        theme::SELECTION
+        theme::selection()
     } else if resp.hovered() {
-        theme::HOVER
+        theme::hover()
     } else {
-        theme::BG_BUTTON
+        theme::bg_button()
     };
     p.rect_filled(rect, 5.0, bg);
     p.rect_stroke(
@@ -433,7 +433,7 @@ fn seg_button(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
             if on {
                 theme::ACCENT
             } else {
-                theme::BORDER_BUTTON
+                theme::border_button()
             },
         ),
         StrokeKind::Inside,
@@ -471,8 +471,8 @@ fn overview(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
     } else {
         (t.title().to_owned(), t.subtitle().to_owned())
     };
-    widgets::text(ui, title, theme::semibold(18.0), theme::TEXT_EMPHASIS);
-    widgets::text(ui, sub, theme::ui_font(13.0), theme::TEXT_SECONDARY);
+    widgets::text(ui, title, theme::semibold(18.0), theme::text_emphasis());
+    widgets::text(ui, sub, theme::ui_font(13.0), theme::text_secondary());
     ui.add_space(10.0);
     if w.generic {
         widgets::field_label(ui, "Language");
@@ -512,13 +512,13 @@ fn overview(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
         .spacing(vec2(14.0, 4.0))
         .show(ui, |ui| {
             for (k, v) in facts {
-                widgets::text(ui, k, theme::ui_font(12.0), theme::TEXT_DIM);
-                widgets::text(ui, v, theme::ui_font(12.0), theme::TEXT);
+                widgets::text(ui, k, theme::ui_font(12.0), theme::text_dim());
+                widgets::text(ui, v, theme::ui_font(12.0), theme::text());
                 ui.end_row();
             }
         });
     ui.add_space(10.0);
-    widgets::text(ui, "Files", theme::semibold(13.0), theme::TEXT_EMPHASIS);
+    widgets::text(ui, "Files", theme::semibold(13.0), theme::text_emphasis());
     file_tree(ui, &w.spec, "np_tree_1");
 }
 
@@ -526,8 +526,8 @@ fn overview(ui: &mut Ui, w: &WizardState, cmds: &mut Vec<Command>) {
 fn file_tree(ui: &mut Ui, spec: &new_project::ProjectSpec, id: &str) {
     let rows = new_project::preview_tree(spec);
     egui::Frame::new()
-        .fill(theme::BG_EDITOR)
-        .stroke(Stroke::new(1.0, theme::BORDER))
+        .fill(theme::bg_editor())
+        .stroke(Stroke::new(1.0, theme::border()))
         .corner_radius(6)
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
@@ -555,7 +555,7 @@ fn file_tree(ui: &mut Ui, spec: &new_project::ProjectSpec, id: &str) {
                             ui.painter(),
                             icons::icon_rect(pos2(x + 7.0, rect.center().y), 14.0),
                             icon,
-                            theme::TEXT_SECONDARY,
+                            theme::text_secondary(),
                         );
                         ui.painter().text(
                             pos2(x + 20.0, rect.center().y),
@@ -567,9 +567,9 @@ fn file_tree(ui: &mut Ui, spec: &new_project::ProjectSpec, id: &str) {
                                 theme::mono(12.0)
                             },
                             if r.dir {
-                                theme::TEXT_EMPHASIS
+                                theme::text_emphasis()
                             } else {
-                                theme::TEXT
+                                theme::text()
                             },
                         );
                     }
@@ -589,7 +589,7 @@ fn form_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
                 Align2::RIGHT_CENTER,
                 format!("{label}:"),
                 theme::ui_font(13.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         }
         ui.vertical(add).inner
@@ -599,7 +599,7 @@ fn form_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 fn error_line(ui: &mut Ui, e: Option<&str>) {
     if let Some(e) = e {
-        widgets::text(ui, e, theme::ui_font(12.0), theme::ERROR);
+        widgets::text(ui, e, theme::ui_font(12.0), theme::error());
     }
 }
 
@@ -684,7 +684,7 @@ fn details(ui: &mut Ui, w: &WizardState, has_project: bool, cmds: &mut Vec<Comma
                                 daedalus_core::project::tilde(&spec.location)
                             ),
                             theme::ui_font(12.0),
-                            theme::TEXT_DIM,
+                            theme::text_dim(),
                         );
                     }
                 }
@@ -777,7 +777,7 @@ fn details(ui: &mut Ui, w: &WizardState, has_project: bool, cmds: &mut Vec<Comma
                         ui,
                         "No project is open, so it opens in this window.",
                         theme::ui_font(12.0),
-                        theme::TEXT_DIM,
+                        theme::text_dim(),
                     );
                 }
             });
@@ -789,7 +789,7 @@ fn details(ui: &mut Ui, w: &WizardState, has_project: bool, cmds: &mut Vec<Comma
                 egui::Label::new(
                     egui::RichText::new(format!("{arrow}  Advanced Settings"))
                         .font(theme::semibold(13.0))
-                        .color(theme::TEXT_EMPHASIS),
+                        .color(theme::text_emphasis()),
                 )
                 .sense(Sense::click()),
             );
@@ -817,10 +817,10 @@ fn details(ui: &mut Ui, w: &WizardState, has_project: bool, cmds: &mut Vec<Comma
                     });
                 }
                 form_row(ui, "ArtifactId", |ui| {
-                    widgets::text(ui, &names.kebab, theme::mono(12.5), theme::TEXT);
+                    widgets::text(ui, &names.kebab, theme::mono(12.5), theme::text());
                 });
                 form_row(ui, "Module name", |ui| {
-                    widgets::text(ui, &names.snake, theme::mono(12.5), theme::TEXT);
+                    widgets::text(ui, &names.snake, theme::mono(12.5), theme::text());
                 });
             } else if let Some(e) = err_for(Field::Group) {
                 // A bad package stays visible with the section closed.
@@ -891,13 +891,13 @@ fn review(ui: &mut Ui, w: &WizardState, has_project: bool) {
         ui,
         format!("Ready to create {}", spec.name.trim()),
         theme::semibold(16.0),
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
     widgets::text(
         ui,
         "Review the settings. You can change them later in Project Structure.",
         theme::ui_font(13.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ui.add_space(12.0);
     let mut rows = new_project::review_rows(spec);
@@ -913,7 +913,7 @@ fn review(ui: &mut Ui, w: &WizardState, has_project: bool) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let n = rows.len();
         for (i, (k, v)) in rows.iter().enumerate() {
-            widgets::kv_row(ui, k, v, *k == "Location", i + 1 == n, theme::BG_EDITOR);
+            widgets::kv_row(ui, k, v, *k == "Location", i + 1 == n, theme::bg_editor());
         }
     });
     if !w.progress.is_empty() || w.creating {
@@ -935,7 +935,7 @@ fn review(ui: &mut Ui, w: &WizardState, has_project: bool) {
         &mut r,
         format!("Files ({n})"),
         theme::semibold(13.0),
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
     file_tree(&mut r, spec, "np_tree_3");
 }
@@ -952,21 +952,28 @@ fn progress(ui: &mut Ui, w: &WizardState) {
                 "Creating project"
             },
             theme::semibold(13.0),
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-        ui.painter().rect_filled(bar, 3.0, theme::BG_EDITOR);
+        ui.painter().rect_filled(bar, 3.0, theme::bg_editor());
         let mut fill = bar;
         fill.set_width(bar.width() * w.fraction());
-        ui.painter()
-            .rect_filled(fill, 3.0, if failed { theme::ERROR } else { theme::ACCENT });
+        ui.painter().rect_filled(
+            fill,
+            3.0,
+            if failed {
+                theme::error()
+            } else {
+                theme::ACCENT
+            },
+        );
         ui.spacing_mut().item_spacing.y = 2.0;
         let skip = w.progress.len().saturating_sub(6);
         for p in &w.progress[skip..] {
             let (mark, color, suffix) = match p.state {
-                ProgressState::Done => ("✓", theme::SUCCESS, ""),
+                ProgressState::Done => ("✓", theme::success(), ""),
                 ProgressState::Running => ("●", theme::ACCENT, "…"),
-                ProgressState::Failed => ("✗", theme::ERROR, ""),
+                ProgressState::Failed => ("✗", theme::error(), ""),
             };
             ui.add(
                 egui::Label::new(

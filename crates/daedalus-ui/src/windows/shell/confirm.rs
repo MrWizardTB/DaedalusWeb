@@ -57,7 +57,7 @@ fn prompt(
         egui::vec2(480.0, 180.0),
         |ui| {
             modal::padded(ui, |ui| {
-                widgets::text(ui, text, theme::ui_font(13.0), theme::TEXT);
+                widgets::text(ui, text, theme::ui_font(13.0), theme::text());
             });
         },
         |ui| {

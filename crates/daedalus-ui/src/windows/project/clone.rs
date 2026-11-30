@@ -72,14 +72,19 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         ui,
                         format!("Clones into {}", daedalus_core::project::tilde(&dest)),
                         theme::ui_font(12.0),
-                        theme::TEXT_DIM,
+                        theme::text_dim(),
                     );
                 }
                 ui.add_space(4.0);
                 if running {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(14.0).color(theme::ACCENT));
-                        widgets::text(ui, "Cloning…", theme::ui_font(13.0), theme::TEXT_SECONDARY);
+                        widgets::text(
+                            ui,
+                            "Cloning…",
+                            theme::ui_font(13.0),
+                            theme::text_secondary(),
+                        );
                     });
                 } else if let Some(e) = c
                     .error
@@ -90,7 +95,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         egui::Label::new(
                             egui::RichText::new(e)
                                 .font(theme::ui_font(12.0))
-                                .color(theme::ERROR),
+                                .color(theme::error()),
                         )
                         .wrap(),
                     );

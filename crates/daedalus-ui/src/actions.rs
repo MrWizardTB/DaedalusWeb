@@ -94,9 +94,10 @@ pub fn window_shortcut(w: WindowId) -> Option<KeyboardShortcut> {
 /// The menu bar, top to bottom. Every window is reachable from here.
 /// The menus, without tool windows this edition does not mount.
 pub fn menu_bar() -> Vec<(&'static str, Vec<MenuEntry>)> {
+    let overrides = overrides();
     all_menus()
         .into_iter()
-        .map(|(name, entries)| (name, for_edition(entries)))
+        .map(|(name, entries)| (name, with_overrides(for_edition(entries), &overrides)))
         .collect()
 }
 
@@ -291,6 +292,13 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                     ks(or(CTRL, SHIFT), Key::Slash),
                 ),
                 MenuEntry::Separator,
+                act(
+                    "Reformat File",
+                    Command::ReformatFile,
+                    ks(or(CTRL, ALT), Key::L),
+                ),
+                act("Lint Project", Command::LintProject, None),
+                MenuEntry::Separator,
                 window("File Structure", Structure, None),
                 window("Inspect Code (Problems)", Problems, None),
             ],
@@ -317,6 +325,7 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                     Command::RunCurrentFile,
                     ks(or(CTRL, SHIFT), Key::F10),
                 ),
+                act("Test Project", Command::TestProject, None),
                 act(
                     "Debug",
                     Command::Debug(DebugAction::Start),
@@ -403,6 +412,107 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
     ]
 }
 
+// ---- user keymap ---------------------------------------------------------------
+
+static OVERRIDES: std::sync::RwLock<std::collections::BTreeMap<String, String>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// Settings › Keymap: the user's shortcuts (see `KeymapConfig`). The app
+/// sets them when the config changes; menus and [`keymap`] use them.
+pub fn set_overrides(map: &std::collections::BTreeMap<String, String>) {
+    *OVERRIDES.write().unwrap_or_else(|e| e.into_inner()) = map.clone();
+}
+
+fn overrides() -> std::collections::BTreeMap<String, String> {
+    OVERRIDES.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings › Keymap is waiting for a key chord; the app then leaves
+/// shortcuts alone.
+pub fn recording() -> bool {
+    RECORDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_recording(on: bool) {
+    RECORDING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Stable id of an action for the keymap file (`ShowWindow(Settings)`).
+pub fn action_id(command: &Command) -> String {
+    format!("{command:?}")
+}
+
+/// The shortcut an action has with `overrides` applied.
+pub fn effective_shortcut(
+    a: &Action,
+    overrides: &std::collections::BTreeMap<String, String>,
+) -> Option<KeyboardShortcut> {
+    match overrides.get(&action_id(&a.command)) {
+        Some(chord) => parse_chord(chord),
+        None => a.shortcut,
+    }
+}
+
+fn with_overrides(
+    entries: Vec<MenuEntry>,
+    overrides: &std::collections::BTreeMap<String, String>,
+) -> Vec<MenuEntry> {
+    if overrides.is_empty() {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .map(|e| match e {
+            MenuEntry::Action(mut a) => {
+                if overrides.contains_key(&action_id(&a.command)) {
+                    a.shortcut = effective_shortcut(&a, overrides);
+                    a.shortcut_hint = None;
+                }
+                MenuEntry::Action(a)
+            }
+            MenuEntry::Submenu(n, inner) => MenuEntry::Submenu(n, with_overrides(inner, overrides)),
+            MenuEntry::Separator => MenuEntry::Separator,
+        })
+        .collect()
+}
+
+/// `Ctrl+Shift+K` (also `Cmd`, `Alt`/`Option`, `Shift`; key names as egui
+/// spells them: `K`, `F10`, `Enter`, `Slash`, …).
+pub fn parse_chord(s: &str) -> Option<KeyboardShortcut> {
+    let mut m = Modifiers::NONE;
+    let mut key = None;
+    for part in s.split('+').map(str::trim) {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "cmd" | "command" | "⌘" => m = or(m, CTRL),
+            "alt" | "option" | "⌥" => m = or(m, ALT),
+            "shift" | "⇧" => m = or(m, SHIFT),
+            "" => return None,
+            _ if key.is_none() => key = Some(Key::from_name(part)?),
+            _ => return None,
+        }
+    }
+    Some(KeyboardShortcut::new(m, key?))
+}
+
+/// The text [`parse_chord`] reads back.
+pub fn format_chord(k: &KeyboardShortcut) -> String {
+    let m = k.modifiers;
+    let mut out = String::new();
+    if m.command || m.ctrl || m.mac_cmd {
+        out.push_str("Ctrl+");
+    }
+    if m.alt {
+        out.push_str("Alt+");
+    }
+    if m.shift {
+        out.push_str("Shift+");
+    }
+    out.push_str(k.logical_key.name());
+    out
+}
+
 /// Every action reachable from the menu, flattened (used by the keymap and
 /// Search Everywhere).
 pub fn all_actions() -> Vec<Action> {
@@ -458,8 +568,10 @@ pub fn keymap() -> Vec<(KeyboardShortcut, Command)> {
         ));
     }
     // Windows that only have a shortcut (no menu entry carrying it).
+    let user = overrides();
     for w in WindowId::ALL {
         if let Some(s) = window_shortcut(w)
+            && !user.contains_key(&action_id(&Command::ShowWindow(w)))
             && !out.iter().any(|(k, _)| *k == s)
         {
             out.push((s, Command::ShowWindow(w)));
@@ -489,6 +601,23 @@ mod tests {
                 "{w:?} missing from the menu bar"
             );
         }
+    }
+
+    #[test]
+    fn chords_round_trip() {
+        for c in [
+            "Ctrl+Shift+K",
+            "Alt+F12",
+            "Ctrl+Alt+Shift+P",
+            "F5",
+            "Ctrl+Slash",
+        ] {
+            let k = parse_chord(c).unwrap_or_else(|| panic!("{c}"));
+            assert_eq!(format_chord(&k), c);
+        }
+        assert_eq!(parse_chord("Ctrl+"), None);
+        assert_eq!(parse_chord("Ctrl+K+L"), None);
+        assert_eq!(parse_chord("Hyper+K"), None);
     }
 
     #[test]

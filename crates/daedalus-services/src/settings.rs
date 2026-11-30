@@ -1,7 +1,7 @@
 //! Settings registry: every editable setting with its page, label and kind.
 //! The Settings dialog renders from it and Search Everywhere searches it.
 
-use crate::config::{BuildTool, Config};
+use crate::config::{AutoSave, BuildTool, Config};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SettingsPage {
@@ -78,6 +78,8 @@ pub enum SettingKind {
     /// One of several labelled options.
     Choice(&'static [&'static str]),
     Text,
+    /// Text value picked from a list the UI provides (themes, fonts).
+    Picker,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +101,11 @@ pub struct SettingDef {
 }
 
 const BUILD_TOOLS: &[&str] = &["Gradle", "Maven", "Daedalus Native"];
+const AUTOSAVE: &[&str] = &[
+    "Off",
+    "After 1 second without typing",
+    "When the window loses focus",
+];
 
 macro_rules! def {
     ($id:literal, $page:ident, $group:literal, $label:literal, $kind:expr) => {
@@ -122,6 +129,21 @@ pub static DEFS: &[SettingDef] = &[
         "UI zoom (%)",
         Int { min: 50, max: 250 }
     ),
+    def!("appearance.theme", Appearance, "Theme", "Theme", Picker),
+    def!(
+        "appearance.ui_font",
+        Appearance,
+        "Fonts",
+        "Interface font",
+        Picker
+    ),
+    def!(
+        "appearance.editor_font",
+        Appearance,
+        "Fonts",
+        "Editor font",
+        Picker
+    ),
     def!(
         "editor.tab_size",
         Editor,
@@ -143,6 +165,20 @@ pub static DEFS: &[SettingDef] = &[
         "Appearance",
         "Font size (px)",
         Int { min: 9, max: 32 }
+    ),
+    def!(
+        "editor.line_spacing",
+        Editor,
+        "Appearance",
+        "Line spacing (% of font size)",
+        Int { min: 100, max: 250 }
+    ),
+    def!(
+        "editor.show_whitespace",
+        Editor,
+        "Appearance",
+        "Show whitespace (· for spaces, → for tabs)",
+        Bool
     ),
     def!(
         "editor.current_line",
@@ -171,6 +207,13 @@ pub static DEFS: &[SettingDef] = &[
         "On Save",
         "Ensure the file ends with a line break",
         Bool
+    ),
+    def!(
+        "editor.autosave",
+        Editor,
+        "On Save",
+        "Save files automatically",
+        Choice(AUTOSAVE)
     ),
     def!(
         "build.tool",
@@ -245,6 +288,12 @@ impl Config {
         use SettingValue as V;
         Some(match id {
             "appearance.zoom" => V::Int(self.appearance.zoom_percent.into()),
+            "appearance.theme" => V::Text(self.appearance.theme.clone()),
+            "appearance.ui_font" => V::Text(self.appearance.ui_font.clone()),
+            "appearance.editor_font" => V::Text(self.appearance.editor_font.clone()),
+            "editor.line_spacing" => V::Int(self.editor.line_spacing.into()),
+            "editor.show_whitespace" => V::Bool(self.editor.show_whitespace),
+            "editor.autosave" => V::Choice(self.editor.autosave as usize),
             "editor.tab_size" => V::Int(self.editor.tab_size.into()),
             "editor.insert_spaces" => V::Bool(self.editor.insert_spaces),
             "editor.minimap" => V::Bool(self.editor.show_minimap),
@@ -280,7 +329,8 @@ impl Config {
         let value = match (d.kind, value) {
             (SettingKind::Int { min, max }, V::Int(n)) => V::Int(n.clamp(min, max)),
             (SettingKind::Choice(opts), V::Choice(i)) if i < opts.len() => V::Choice(i),
-            (SettingKind::Bool, v @ V::Bool(_)) | (SettingKind::Text, v @ V::Text(_)) => v,
+            (SettingKind::Bool, v @ V::Bool(_))
+            | (SettingKind::Text | SettingKind::Picker, v @ V::Text(_)) => v,
             _ => return false,
         };
         let int = |v: &V| match v {
@@ -298,6 +348,15 @@ impl Config {
         };
         match id {
             "appearance.zoom" => self.appearance.zoom_percent = int(&value),
+            "appearance.theme" => self.appearance.theme = text(&value),
+            "appearance.ui_font" => self.appearance.ui_font = text(&value),
+            "appearance.editor_font" => self.appearance.editor_font = text(&value),
+            "editor.line_spacing" => self.editor.line_spacing = int(&value),
+            "editor.show_whitespace" => self.editor.show_whitespace = flag(&value),
+            "editor.autosave" => {
+                self.editor.autosave =
+                    [AutoSave::Off, AutoSave::AfterDelay, AutoSave::OnFocusLoss][choice(&value)]
+            }
             "editor.tab_size" => self.editor.tab_size = int(&value),
             "editor.insert_spaces" => self.editor.insert_spaces = flag(&value),
             "editor.minimap" => self.editor.show_minimap = flag(&value),
@@ -343,7 +402,9 @@ mod tests {
                 (SettingKind::Choice(o), SettingValue::Choice(i)) => {
                     SettingValue::Choice((i + 1) % o.len())
                 }
-                (SettingKind::Text, SettingValue::Text(t)) => SettingValue::Text(t + "x"),
+                (SettingKind::Text | SettingKind::Picker, SettingValue::Text(t)) => {
+                    SettingValue::Text(t + "x")
+                }
                 (k, v) => panic!("{} kind {k:?} but value {v:?}", d.id),
             };
             assert!(c.set(d.id, changed.clone()), "{}", d.id);

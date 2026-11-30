@@ -26,18 +26,18 @@ const AVATARS: [Color32; 5] = [
 pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     egui::CentralPanel::no_frame().show(ui, |ui| {
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, theme::BG_EDITOR);
+        ui.painter().rect_filled(full, 0.0, theme::bg_editor());
         let left = Rect::from_min_size(
             full.min,
             vec2(LEFT_W.min(full.width() * 0.4), full.height()),
         );
         let right = Rect::from_min_max(pos2(left.right() + 1.0, full.top()), full.max);
         paint_hero(ui, right);
-        ui.painter().rect_filled(left, 0.0, theme::BG_BAR);
+        ui.painter().rect_filled(left, 0.0, theme::bg_bar());
         ui.painter().vline(
             left.right() + 0.5,
             left.y_range(),
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::border()),
         );
         let mut lui = ui.new_child(
             egui::UiBuilder::new()
@@ -99,7 +99,7 @@ fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
         ui.painter()
-            .rect_filled(r.shrink(3.7), 7.0, theme::BG_EDITOR);
+            .rect_filled(r.shrink(3.7), 7.0, theme::bg_editor());
         icons::paint(ui.painter(), r, Icon::Logo, theme::ACCENT);
         ui.add_space(4.0);
         ui.vertical(|ui| {
@@ -109,7 +109,7 @@ fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 ui,
                 daedalus_core::edition::PRODUCT_NAME,
                 theme::semibold(20.0),
-                theme::TEXT_EMPHASIS,
+                theme::text_emphasis(),
             );
             // Long edition summaries wrap inside the sidebar instead of
             // widening it (Web: "HTML, CSS/SCSS/Less, JS/TS, React, …").
@@ -122,7 +122,7 @@ fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 egui::Label::new(
                     egui::RichText::new(summary)
                         .font(theme::ui_font(12.0))
-                        .color(theme::TEXT_SECONDARY),
+                        .color(theme::text_secondary()),
                 )
                 .selectable(false)
                 .wrap_mode(egui::TextWrapMode::Wrap),
@@ -180,8 +180,8 @@ fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         if let Some(key) = key {
             let hint = ui.ctx().format_shortcut(&key);
             let color = match kind {
-                ButtonKind::Accent => theme::BG_EDITOR.gamma_multiply(0.7),
-                _ => theme::TEXT_SECONDARY,
+                ButtonKind::Accent => theme::bg_editor().gamma_multiply(0.7),
+                _ => theme::text_secondary(),
             };
             ui.painter().text(
                 pos2(resp.rect.right() - 14.0, resp.rect.center().y),
@@ -229,7 +229,7 @@ fn left_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             egui::Label::new(
                 egui::RichText::new(&state.status.activity)
                     .font(theme::ui_font(12.0))
-                    .color(theme::ERROR),
+                    .color(theme::error()),
             )
             .wrap(),
         );
@@ -244,7 +244,7 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             ui,
             "Recent projects",
             theme::semibold(18.0),
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (changed, resp) = widgets::text_input_sized(
@@ -276,7 +276,7 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         } else {
             "No recent projects match the search."
         };
-        widgets::text(ui, msg, theme::ui_font(13.0), theme::TEXT_SECONDARY);
+        widgets::text(ui, msg, theme::ui_font(13.0), theme::text_secondary());
     } else {
         let list_h = (entries.len() as f32 * ROW_H + 2.0).min(list_max);
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), list_h), Sense::hover());
@@ -300,7 +300,7 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         ui.painter().rect_stroke(
             outer,
             8.0,
-            Stroke::new(1.0, theme::BG_BAR),
+            Stroke::new(1.0, theme::bg_bar()),
             egui::StrokeKind::Inside,
         );
     }
@@ -317,19 +317,19 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     tip_card(ui, first, "Tip: Search Everywhere", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            widgets::text(ui, "Press", theme::ui_font(13.0), theme::TEXT_SECONDARY);
+            widgets::text(ui, "Press", theme::ui_font(13.0), theme::text_secondary());
             widgets::kbd(ui, "Shift Shift");
             widgets::text(
                 ui,
                 "to find any file, class,",
                 theme::ui_font(13.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
             widgets::text(
                 ui,
                 "action or setting.",
                 theme::ui_font(13.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         });
     });
@@ -345,13 +345,13 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     ui,
                     "Daedalus Basic serves every language,",
                     theme::ui_font(13.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
                 widgets::text(
                     ui,
                     "with nothing to download.",
                     theme::ui_font(13.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
                 let r = ui.add(
                     egui::Label::new(
@@ -373,8 +373,8 @@ fn tip_card(ui: &mut Ui, rect: Rect, title: &str, body: impl FnOnce(&mut Ui)) {
     ui.painter().rect(
         rect,
         8.0,
-        theme::BG_CARD,
-        Stroke::new(1.0, theme::BG_BAR),
+        theme::bg_card(),
+        Stroke::new(1.0, theme::bg_bar()),
         egui::StrokeKind::Inside,
     );
     let mut c = ui.new_child(
@@ -383,7 +383,7 @@ fn tip_card(ui: &mut Ui, rect: Rect, title: &str, body: impl FnOnce(&mut Ui)) {
             .layout(Layout::top_down(Align::Min)),
     );
     c.spacing_mut().item_spacing.y = 6.0;
-    widgets::text(&mut c, title, theme::semibold(13.0), theme::TEXT_EMPHASIS);
+    widgets::text(&mut c, title, theme::semibold(13.0), theme::text_emphasis());
     body(&mut c);
 }
 
@@ -399,15 +399,15 @@ fn project_row(
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, 0.0, theme::HOVER);
+        p.rect_filled(rect, 0.0, theme::hover());
     } else if first {
-        p.rect_filled(rect, 0.0, theme::BG_BAR);
+        p.rect_filled(rect, 0.0, theme::bg_bar());
     }
     if !last {
         p.hline(
             rect.x_range(),
             rect.bottom() - 0.5,
-            Stroke::new(1.0, theme::BG_EDITOR),
+            Stroke::new(1.0, theme::bg_editor()),
         );
     }
     let avatar = Rect::from_min_size(
@@ -415,13 +415,17 @@ fn project_row(
         vec2(36.0, 36.0),
     );
     let fill = AVATARS[welcome::avatar_index(&e.path, AVATARS.len())];
-    p.rect_filled(avatar, 7.0, if e.missing { theme::BG_BUTTON } else { fill });
+    p.rect_filled(
+        avatar,
+        7.0,
+        if e.missing { theme::bg_button() } else { fill },
+    );
     p.text(
         avatar.center(),
         Align2::CENTER_CENTER,
         mark,
         theme::semibold(13.0),
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
 
     // Right side: age, then branch.
@@ -431,7 +435,7 @@ fn project_row(
         Align2::RIGHT_CENTER,
         &age,
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let mut text_right = rect.right() - 16.0 - 90.0f32.max(age_rect.width()) - 14.0;
     if let Some(b) = &e.branch {
@@ -440,7 +444,7 @@ fn project_row(
             Align2::RIGHT_CENTER,
             b,
             theme::ui_font(12.0),
-            theme::SUCCESS,
+            theme::success(),
         );
         text_right = r.left() - 14.0;
     }
@@ -453,9 +457,9 @@ fn project_row(
         &e.name,
         theme::semibold(13.0),
         if e.missing {
-            theme::TEXT_SECONDARY
+            theme::text_secondary()
         } else {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         },
     );
     let sub = format!("{} · {}", daedalus_core::project::tilde(&e.path), e.detail);
@@ -465,9 +469,9 @@ fn project_row(
         sub,
         theme::ui_font(12.0),
         if e.missing {
-            theme::ERROR
+            theme::error()
         } else {
-            theme::TEXT_DIM
+            theme::text_dim()
         },
     );
 

@@ -21,6 +21,7 @@ pub struct Config {
     pub file_templates: crate::file_templates::FileTemplatesConfig,
     pub new_project: NewProjectConfig,
     pub database: DatabaseConfig,
+    pub keymap: KeymapConfig,
     pub recent_projects: Vec<RecentProject>,
 }
 
@@ -29,12 +30,45 @@ pub struct Config {
 pub struct AppearanceConfig {
     /// UI zoom in percent.
     pub zoom_percent: u32,
+    /// Theme name: a built-in ("Daedalus Dark") or a user theme file's name.
+    pub theme: String,
+    /// Font files for the UI and the editor; empty = bundled Inter /
+    /// JetBrains Mono.
+    pub ui_font: String,
+    pub editor_font: String,
 }
 
 impl Default for AppearanceConfig {
     fn default() -> Self {
-        Self { zoom_percent: 100 }
+        Self {
+            zoom_percent: 100,
+            theme: DEFAULT_THEME.into(),
+            ui_font: String::new(),
+            editor_font: String::new(),
+        }
     }
+}
+
+pub const DEFAULT_THEME: &str = "Daedalus Dark";
+
+/// When edited files are saved without Ctrl+S.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutoSave {
+    #[default]
+    Off,
+    /// One second after the last edit.
+    AfterDelay,
+    /// When the IDE window loses focus.
+    OnFocusLoss,
+}
+
+/// Settings › Keymap: shortcuts the user changed. Key: the action id
+/// (`actions::action_id`); value: a chord like `Ctrl+Shift+K`, or empty to
+/// remove the shortcut.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeymapConfig {
+    pub overrides: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +85,11 @@ pub struct EditorConfig {
     /// On save: strip trailing whitespace / end with a line break.
     pub trim_trailing_whitespace: bool,
     pub ensure_final_newline: bool,
+    /// Line height in percent of the font size.
+    pub line_spacing: u32,
+    /// Draw dots for spaces and arrows for tabs.
+    pub show_whitespace: bool,
+    pub autosave: AutoSave,
 }
 
 impl Default for EditorConfig {
@@ -64,6 +103,9 @@ impl Default for EditorConfig {
             font_size: 13,
             trim_trailing_whitespace: false,
             ensure_final_newline: false,
+            line_spacing: 150,
+            show_whitespace: false,
+            autosave: AutoSave::Off,
         }
     }
 }

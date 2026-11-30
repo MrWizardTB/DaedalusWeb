@@ -38,7 +38,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.allocate_rect(full, Sense::hover());
         return;
@@ -54,7 +54,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         format!("CPU usage · last {WINDOW_S:.0} s"),
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     cpu_chart(ui, chart, p);
     let table = Rect::from_min_max(pos2(main.left(), chart.bottom() + 12.0), main.max);
@@ -66,7 +66,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         ui.painter().vline(
             side.left() + 0.5,
             side.y_range(),
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::border()),
         );
         side_panel(ui, side.shrink(14.0), p);
     }
@@ -78,7 +78,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
     ui.painter().hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut t = ui.new_child(
         egui::UiBuilder::new()
@@ -97,15 +97,15 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             &mut t,
             format!("{} · {mode}", p.target),
             theme::ui_font(12.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
     }
     if p.recording {
         let blink = t.input(|i| (i.time * 1.5).fract() < 0.6);
         let color = if blink {
-            theme::ERROR
+            theme::error()
         } else {
-            theme::ERROR.gamma_multiply(0.4)
+            theme::error().gamma_multiply(0.4)
         };
         widgets::text(
             &mut t,
@@ -134,7 +134,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             act(bus, ProfilerAction::RunAndProfile);
         }
         if let Some(m) = &p.message {
-            widgets::text(&mut t, m, theme::ui_font(12.0), theme::TEXT_DIM);
+            widgets::text(&mut t, m, theme::ui_font(12.0), theme::text_dim());
         }
     }
     t.add_enabled_ui(!p.samples.is_empty(), |ui| {
@@ -149,20 +149,20 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
 
 fn cpu_chart(ui: &Ui, r: Rect, p: &ProfileState) {
     let painter = ui.painter();
-    painter.rect_filled(r, 4.0, theme::BG_CARD);
+    painter.rect_filled(r, 4.0, theme::bg_card());
     let now = p.elapsed();
     let from = now - WINDOW_S;
     let pts: Vec<_> = p.samples.iter().filter(|s| s.t >= from).collect();
     let max = pts.iter().map(|s| s.cpu).fold(100.0f32, f32::max);
     for frac in [0.5, 1.0] {
         let y = r.bottom() - r.height() * frac;
-        painter.hline(r.x_range(), y, Stroke::new(1.0, theme::BORDER));
+        painter.hline(r.x_range(), y, Stroke::new(1.0, theme::border()));
         painter.text(
             pos2(r.left() + 6.0, y + 2.0),
             Align2::LEFT_TOP,
             format!("{:.0}%", max * frac),
             theme::ui_font(10.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
     if pts.len() < 2 {
@@ -196,7 +196,7 @@ fn cpu_chart(ui: &Ui, r: Rect, p: &ProfileState) {
             Align2::RIGHT_TOP,
             format!("{:.0}%", last.cpu),
             theme::semibold(12.0),
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
     }
 }
@@ -208,7 +208,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
     painter.hline(
         head.x_range(),
         head.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let cols = [
         head.right() - 250.0,
@@ -225,7 +225,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
         Align2::LEFT_CENTER,
         first,
         theme::semibold(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     for (x, label) in cols.iter().zip(["Self", "Total", "Samples"]) {
         painter.text(
@@ -233,7 +233,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
             Align2::RIGHT_CENTER,
             label,
             theme::semibold(12.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
     }
     let rows = p.rows();
@@ -247,7 +247,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add_space(14.0);
-            widgets::text(ui, msg, theme::ui_font(12.0), theme::TEXT_DIM);
+            widgets::text(ui, msg, theme::ui_font(12.0), theme::text_dim());
         });
         return;
     }
@@ -261,7 +261,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
                 let painter = ui.painter();
                 if resp.hovered() {
-                    painter.rect_filled(rr, 0.0, theme::HOVER);
+                    painter.rect_filled(rr, 0.0, theme::hover());
                 }
                 let self_pct = row.self_samples as f32 * 100.0 / total;
                 let total_pct = row.total_samples as f32 * 100.0 / total;
@@ -280,7 +280,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
                     Align2::LEFT_CENTER,
                     &row.name,
                     theme::mono(12.5),
-                    theme::TEXT_EMPHASIS,
+                    theme::text_emphasis(),
                 );
                 let cells = [
                     format!("{self_pct:.0}%"),
@@ -293,7 +293,7 @@ fn method_table(ui: &mut Ui, p: &ProfileState) {
                         Align2::RIGHT_CENTER,
                         v,
                         theme::mono(12.5),
-                        theme::TEXT,
+                        theme::text(),
                     );
                 }
             }
@@ -323,24 +323,24 @@ fn side_panel(ui: &mut Ui, r: Rect, p: &ProfileState) {
         format!("{used:.0} MB (peak {cap:.0} MB)")
     };
     s.horizontal(|ui| {
-        widgets::text(ui, label, theme::ui_font(12.0), theme::TEXT_SECONDARY);
+        widgets::text(ui, label, theme::ui_font(12.0), theme::text_secondary());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            widgets::text(ui, of, theme::ui_font(12.0), theme::TEXT);
+            widgets::text(ui, of, theme::ui_font(12.0), theme::text());
         });
     });
     let (bar, _) = s.allocate_exact_size(vec2(r.width(), 8.0), Sense::hover());
-    s.painter().rect_filled(bar, 4.0, theme::BG_BUTTON);
+    s.painter().rect_filled(bar, 4.0, theme::bg_button());
     let filled = Rect::from_min_size(
         bar.min,
         vec2(bar.width() * (used / cap).clamp(0.0, 1.0), bar.height()),
     );
-    s.painter().rect_filled(filled, 4.0, theme::SUCCESS);
+    s.painter().rect_filled(filled, 4.0, theme::success());
     s.add_space(8.0);
     widgets::text(
         &mut s,
         "Hot spot",
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let text = p
         .hot_spot()
@@ -354,7 +354,7 @@ fn side_panel(ui: &mut Ui, r: Rect, p: &ProfileState) {
                     egui::Label::new(
                         egui::RichText::new(text)
                             .font(theme::ui_font(12.5))
-                            .color(theme::TEXT),
+                            .color(theme::text()),
                     )
                     .wrap(),
                 );

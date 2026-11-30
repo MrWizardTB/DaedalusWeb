@@ -43,7 +43,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.allocate_rect(full, Sense::hover());
         return;
@@ -54,7 +54,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         ui.painter().vline(
             t.right() + 0.5,
             t.y_range(),
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::border()),
         );
         (
             t,
@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         ui.painter().hline(
             t.x_range(),
             t.bottom() + 0.5,
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::border()),
         );
         (
             t,
@@ -87,8 +87,8 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let edit = egui::TextEdit::multiline(&mut sql_text)
         .id_salt("db_sql")
         .font(theme::mono(13.0))
-        .text_color(theme::TEXT_EMPHASIS)
-        .hint_text(RichText::new("SELECT * FROM table;   Ctrl+Enter runs").color(theme::TEXT_DIM))
+        .text_color(theme::text_emphasis())
+        .hint_text(RichText::new("SELECT * FROM table;   Ctrl+Enter runs").color(theme::text_dim()))
         .margin(egui::Margin::symmetric(10, 8))
         .code_editor();
     let resp = ui.put(sql, edit);
@@ -102,7 +102,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     ui.painter().hline(
         grid.x_range(),
         grid.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut gui = ui.new_child(egui::UiBuilder::new().max_rect(grid));
     gui.set_clip_rect(grid);
@@ -112,11 +112,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 
 fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
     let db = &state.db;
-    ui.painter().rect_filled(bar, 0.0, theme::BG_BAR);
+    ui.painter().rect_filled(bar, 0.0, theme::bg_bar());
     ui.painter().hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut t = ui.new_child(
         egui::UiBuilder::new()
@@ -134,8 +134,8 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             DbTarget::MySql(c) => format!("🐬 {}", c.label()),
         };
         let resp = t.add(
-            egui::Button::new(RichText::new(format!("{name} ▾")).color(theme::TEXT_EMPHASIS))
-                .fill(theme::BG_BUTTON)
+            egui::Button::new(RichText::new(format!("{name} ▾")).color(theme::text_emphasis()))
+                .fill(theme::bg_button())
                 .corner_radius(4),
         );
         egui::Popup::menu(&resp).show(|ui| {
@@ -169,9 +169,9 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
             }
         });
         let (dot, label, color) = match &db.schema {
-            Some(Ok(_)) => ("●", "Connected", theme::SUCCESS),
-            Some(Err(_)) => ("●", "Error", theme::ERROR),
-            None => ("○", "Connecting…", theme::TEXT_DIM),
+            Some(Ok(_)) => ("●", "Connected", theme::success()),
+            Some(Err(_)) => ("●", "Error", theme::error()),
+            None => ("○", "Connecting…", theme::text_dim()),
         };
         let r = widgets::text(
             &mut t,
@@ -190,7 +190,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
         if widgets::icon_toggle(
             ui,
             crate::icons::Icon::Minimize,
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
             false,
             "Hide",
             vec2(22.0, 22.0),
@@ -217,7 +217,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, bus: &mut CommandBus) {
         if ui
             .add_enabled(
                 can,
-                egui::Button::new(RichText::new("▶ Run").color(theme::SUCCESS)),
+                egui::Button::new(RichText::new("▶ Run").color(theme::success())),
             )
             .on_hover_text("Ctrl+Enter in the editor")
             .clicked()
@@ -238,7 +238,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         "Tables",
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let schema = match &db.schema {
         Some(Ok(s)) => s,
@@ -246,7 +246,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
             ui.add(
                 egui::Label::new(
                     RichText::new(e)
-                        .color(theme::ERROR)
+                        .color(theme::error())
                         .font(theme::ui_font(12.0)),
                 )
                 .wrap(),
@@ -265,7 +265,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                 let (row, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 if resp.hovered() {
-                    ui.painter().rect_filled(row, 0.0, theme::HOVER);
+                    ui.painter().rect_filled(row, 0.0, theme::hover());
                 }
                 let p = ui.painter();
                 p.text(
@@ -273,7 +273,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                     Align2::CENTER_CENTER,
                     if open { "▾" } else { "▸" },
                     theme::ui_font(11.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
                 let name_r = p.text(
                     pos2(row.left() + 26.0, row.center().y),
@@ -281,9 +281,9 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                     &t.name,
                     theme::ui_font(13.0),
                     if t.view {
-                        theme::syntax::TYPE
+                        theme::syntax::ty()
                     } else {
-                        theme::TEXT_EMPHASIS
+                        theme::text_emphasis()
                     },
                 );
                 let extra = match (t.view, t.rows) {
@@ -298,7 +298,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                         Align2::RIGHT_CENTER,
                         extra,
                         theme::ui_font(11.0),
-                        theme::TEXT_DIM,
+                        theme::text_dim(),
                     );
                 }
                 let resp = resp.on_hover_text("Click: columns · Double-click: query");
@@ -325,7 +325,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                             Align2::LEFT_CENTER,
                             &c.name,
                             theme::mono(12.0),
-                            theme::TEXT,
+                            theme::text(),
                         );
                         let ty = if c.not_null {
                             format!("{} not null", c.ty)
@@ -337,7 +337,7 @@ fn tables(ui: &mut Ui, db: &DatabaseState, bus: &mut CommandBus) {
                             Align2::LEFT_CENTER,
                             ty.to_lowercase(),
                             theme::mono(11.0),
-                            theme::TEXT_DIM,
+                            theme::text_dim(),
                         );
                     }
                 }
@@ -351,7 +351,7 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
     ui.painter().hline(
         foot.x_range(),
         foot.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let body = Rect::from_min_max(r.min, pos2(r.right(), foot.top()));
     let res = match &db.result {
@@ -361,15 +361,19 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
                 Align2::CENTER_CENTER,
                 "Run a query to see results",
                 theme::ui_font(13.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
             return;
         }
         Some(Err(e)) => {
             let mut e_ui = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink(12.0)));
             e_ui.add(
-                egui::Label::new(RichText::new(e).font(theme::mono(12.0)).color(theme::ERROR))
-                    .wrap(),
+                egui::Label::new(
+                    RichText::new(e)
+                        .font(theme::mono(12.0))
+                        .color(theme::error()),
+                )
+                .wrap(),
             );
             return;
         }
@@ -397,7 +401,7 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
         Align2::LEFT_CENTER,
         summary,
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     if res.columns.is_empty() {
         return;
@@ -406,7 +410,7 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
     let font = theme::mono(12.5);
     let width_of = |s: &str| {
         ui.painter()
-            .layout_no_wrap(s.to_owned(), font.clone(), theme::TEXT)
+            .layout_no_wrap(s.to_owned(), font.clone(), theme::text())
             .size()
             .x
     };
@@ -428,7 +432,7 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
             ui.spacing_mut().item_spacing.y = 0.0;
             let (head, _) =
                 ui.allocate_exact_size(vec2(total.max(body.width()), GRID_ROW_H), Sense::hover());
-            ui.painter().rect_filled(head, 0.0, theme::BG_CARD);
+            ui.painter().rect_filled(head, 0.0, theme::bg_card());
             let mut x = head.left();
             for (c, w) in res.columns.iter().zip(&widths) {
                 ui.painter().text(
@@ -436,7 +440,7 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
                     Align2::LEFT_CENTER,
                     c,
                     theme::semibold(12.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
                 x += w;
             }
@@ -448,21 +452,21 @@ fn results(ui: &mut Ui, db: &DatabaseState) {
                 }
                 let p = ui.painter();
                 if resp.hovered() {
-                    p.rect_filled(rr, 0.0, theme::HOVER);
+                    p.rect_filled(rr, 0.0, theme::hover());
                 } else if i % 2 == 1 {
-                    p.rect_filled(rr, 0.0, theme::BG_EDITOR.gamma_multiply(1.15));
+                    p.rect_filled(rr, 0.0, theme::bg_editor().gamma_multiply(1.15));
                 }
                 p.hline(
                     rr.x_range(),
                     rr.bottom() - 0.5,
-                    Stroke::new(1.0, theme::BG_CARD),
+                    Stroke::new(1.0, theme::bg_card()),
                 );
                 let mut x = rr.left();
                 for (v, w) in row.iter().zip(&widths) {
                     let color = if v == "NULL" {
-                        theme::TEXT_DIM
+                        theme::text_dim()
                     } else {
-                        theme::TEXT
+                        theme::text()
                     };
                     let cell = Rect::from_min_size(pos2(x, rr.top()), vec2(*w, GRID_ROW_H));
                     p.with_clip_rect(cell.shrink2(vec2(4.0, 0.0)).intersect(p.clip_rect()))
@@ -485,11 +489,11 @@ const FORM_H: f32 = 76.0;
 /// Returns the height it took.
 fn mysql_form(ui: &mut Ui, rest: Rect, form: &MySqlConn, bus: &mut CommandBus) -> f32 {
     let r = Rect::from_min_size(rest.min, vec2(rest.width(), FORM_H));
-    ui.painter().rect_filled(r, 0.0, theme::BG_BAR);
+    ui.painter().rect_filled(r, 0.0, theme::bg_bar());
     ui.painter().hline(
         r.x_range(),
         r.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut f = form.clone();
     let mut changed = false;
@@ -505,12 +509,12 @@ fn mysql_form(ui: &mut Ui, rest: Rect, form: &MySqlConn, bus: &mut CommandBus) -
         &mut u,
         "New MySQL / MariaDB connection (the password is kept for this session only)",
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     u.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let mut field = |ui: &mut Ui, label: &str, v: &mut String, w: f32, pw: bool| {
-            ui.label(RichText::new(label).color(theme::TEXT_DIM));
+            ui.label(RichText::new(label).color(theme::text_dim()));
             let resp = ui.add(
                 egui::TextEdit::singleline(v)
                     .id_salt(("mysql_form", label))
@@ -536,7 +540,7 @@ fn mysql_form(ui: &mut Ui, rest: Rect, form: &MySqlConn, bus: &mut CommandBus) -
         connect |= ui
             .add_enabled(
                 f.validate().is_ok(),
-                egui::Button::new(RichText::new("Connect").color(theme::SUCCESS)),
+                egui::Button::new(RichText::new("Connect").color(theme::success())),
             )
             .clicked();
         cancel = ui.button("Cancel").clicked();

@@ -11,7 +11,6 @@ use crate::widgets::{self, ButtonKind};
 use crate::windows::modal;
 
 const NAV_W: f32 = 220.0;
-const LINE: egui::Color32 = theme::BG_BUTTON;
 
 pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
     let mut cmds = Vec::new();
@@ -28,7 +27,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             ui.painter().vline(
                 nav.right() + 0.5,
                 nav.y_range(),
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             let mut nui = ui.new_child(
                 egui::UiBuilder::new()
@@ -57,7 +56,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                 &mut bui,
                 st.page.title(),
                 theme::semibold(15.0),
-                theme::TEXT_EMPHASIS,
+                theme::text_emphasis(),
             );
             bui.add_space(6.0);
             match (st.page, &st.model) {
@@ -67,7 +66,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         &mut bui,
                         "Open a project to see its structure.",
                         theme::ui_font(13.0),
-                        theme::TEXT_SECONDARY,
+                        theme::text_secondary(),
                     );
                 }
                 (StructurePage::Project, Some(_)) => project(&mut bui, state, &mut cmds),
@@ -140,7 +139,11 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         egui::Label::new(
                             egui::RichText::new(msg)
                                 .font(theme::ui_font(12.0))
-                                .color(if *err { theme::ERROR } else { theme::SUCCESS }),
+                                .color(if *err {
+                                    theme::error()
+                                } else {
+                                    theme::success()
+                                }),
                         )
                         .truncate(),
                     );
@@ -164,10 +167,13 @@ fn edit_row(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui)) {
         Align2::LEFT_CENTER,
         key,
         theme::ui_font(13.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
-    ui.painter()
-        .hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, theme::bg_button()),
+    );
     let mut c = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(vec2(0.0, 5.0)))
@@ -188,11 +194,18 @@ fn project(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
             }
         });
     } else {
-        widgets::kv_row(ui, "Name", &m.name, false, false, LINE);
+        widgets::kv_row(ui, "Name", &m.name, false, false, theme::bg_button());
     }
-    widgets::kv_row(ui, "Build system", m.build.title(), false, false, LINE);
+    widgets::kv_row(
+        ui,
+        "Build system",
+        m.build.title(),
+        false,
+        false,
+        theme::bg_button(),
+    );
     if !m.language.is_empty() {
-        widgets::kv_row(ui, "Language", m.language, false, false, LINE);
+        widgets::kv_row(ui, "Language", m.language, false, false, theme::bg_button());
     }
     let choices = m.build.level_choices();
     if editable && !choices.is_empty() {
@@ -214,7 +227,14 @@ fn project(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
         } else {
             &m.language_level
         };
-        widgets::kv_row(ui, m.build.level_label(), level, false, false, LINE);
+        widgets::kv_row(
+            ui,
+            m.build.level_label(),
+            level,
+            false,
+            false,
+            theme::bg_button(),
+        );
     }
     if let Some(out) = &m.output_dir {
         widgets::kv_row(
@@ -223,7 +243,7 @@ fn project(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
             &daedalus_core::project::tilde(out),
             true,
             false,
-            LINE,
+            theme::bg_button(),
         );
     }
     let names: Vec<&str> = m.modules.iter().map(|x| x.name.as_str()).take(4).collect();
@@ -234,7 +254,7 @@ fn project(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
         &format!("{} ({}{more})", m.modules.len(), names.join(", ")),
         false,
         false,
-        LINE,
+        theme::bg_button(),
     );
     match &m.build_file {
         Some(f) => edit_row(ui, "Build file", |ui| {
@@ -246,29 +266,29 @@ fn project(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
                 ui,
                 f.file_name().unwrap_or_default().to_string_lossy(),
                 theme::mono(12.0),
-                theme::TEXT_EMPHASIS,
+                theme::text_emphasis(),
             );
         }),
-        None => widgets::kv_row(ui, "Build file", "none", false, true, LINE),
+        None => widgets::kv_row(ui, "Build file", "none", false, true, theme::bg_button()),
     }
     ui.spacing_mut().item_spacing.y = 6.0;
     ui.add_space(12.0);
     for w in &m.warnings {
-        widgets::text(ui, w, theme::ui_font(12.0), theme::WARNING);
+        widgets::text(ui, w, theme::ui_font(12.0), theme::warning());
     }
     if !editable && m.build_file.is_some() {
         widgets::text(
             ui,
             "Edit the build file to change these settings.",
             theme::ui_font(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
 }
 
 fn table(ui: &mut Ui, headers: &[&str], widths: &[f32], rows: Vec<Vec<String>>, empty: &str) {
     if rows.is_empty() {
-        widgets::text(ui, empty, theme::ui_font(13.0), theme::TEXT_SECONDARY);
+        widgets::text(ui, empty, theme::ui_font(13.0), theme::text_secondary());
         return;
     }
     let w = ui.available_width();
@@ -288,11 +308,11 @@ fn table(ui: &mut Ui, headers: &[&str], widths: &[f32], rows: Vec<Vec<String>>, 
             let x1 = rect.left() + cols.get(i + 1).copied().unwrap_or(w) - 8.0;
             let clip = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
             let (font, color) = if header {
-                (theme::ui_font(12.0), theme::TEXT_SECONDARY)
+                (theme::ui_font(12.0), theme::text_secondary())
             } else if i == 0 {
-                (theme::ui_font(13.0), theme::TEXT_EMPHASIS)
+                (theme::ui_font(13.0), theme::text_emphasis())
             } else {
-                (theme::ui_font(13.0), theme::TEXT)
+                (theme::ui_font(13.0), theme::text())
             };
             p.with_clip_rect(clip.intersect(p.clip_rect())).text(
                 pos2(x0, rect.center().y),
@@ -302,7 +322,11 @@ fn table(ui: &mut Ui, headers: &[&str], widths: &[f32], rows: Vec<Vec<String>>, 
                 color,
             );
         }
-        p.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, theme::bg_button()),
+        );
     };
     ui.spacing_mut().item_spacing.y = 0.0;
     let header: Vec<String> = headers
@@ -333,7 +357,7 @@ fn sdks(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
             ui,
             "Toolchains found on PATH",
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_enabled_ui(!st.probing, |ui| {
@@ -351,7 +375,7 @@ fn sdks(ui: &mut Ui, state: &AppState, cmds: &mut Vec<Command>) {
                 ui,
                 "Looking for toolchains…",
                 theme::ui_font(13.0),
-                theme::TEXT_DIM,
+                theme::text_dim(),
             );
         }
         Some(list) => table(
@@ -392,7 +416,7 @@ pub(crate) fn install_section(ui: &mut Ui, state: &AppState, push: &mut dyn FnMu
         ui,
         "Install into this edition (official downloads, SHA-256 checked)",
         theme::ui_font(13.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ui.add_space(4.0);
     let busy = st.installing.is_some();
@@ -400,13 +424,18 @@ pub(crate) fn install_section(ui: &mut Ui, state: &AppState, push: &mut dyn FnMu
         ui.horizontal(|ui| {
             let have = tool.provides().iter().all(|n| found(n));
             let status = if st.installing == Some(tool) {
-                ("installing…", theme::WARNING)
+                ("installing…", theme::warning())
             } else if have {
-                ("found", theme::SUCCESS)
+                ("found", theme::success())
             } else {
-                ("missing", theme::TEXT_DIM)
+                ("missing", theme::text_dim())
             };
-            widgets::text(ui, tool.label(), theme::ui_font(13.0), theme::TEXT_EMPHASIS);
+            widgets::text(
+                ui,
+                tool.label(),
+                theme::ui_font(13.0),
+                theme::text_emphasis(),
+            );
             widgets::text(ui, status.0, theme::ui_font(12.0), status.1);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_enabled_ui(!busy && st.sdks.is_some(), |ui| {
@@ -436,10 +465,14 @@ pub(crate) fn install_section(ui: &mut Ui, state: &AppState, push: &mut dyn FnMu
         )));
     }
     for line in st.install_log.iter().rev().take(3).rev() {
-        widgets::text(ui, line, theme::mono(12.0), theme::TEXT_DIM);
+        widgets::text(ui, line, theme::mono(12.0), theme::text_dim());
     }
     if let Some((msg, ok)) = &st.install_result {
-        let color = if *ok { theme::SUCCESS } else { theme::ERROR };
+        let color = if *ok {
+            theme::success()
+        } else {
+            theme::error()
+        };
         widgets::text(ui, msg, theme::ui_font(12.0), color);
     }
     ui.add_space(10.0);

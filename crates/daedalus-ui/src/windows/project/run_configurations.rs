@@ -31,7 +31,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             ui.painter().vline(
                 list.right() + 0.5,
                 list.y_range(),
-                Stroke::new(1.0, theme::BORDER),
+                Stroke::new(1.0, theme::border()),
             );
             let mut lui = ui.new_child(
                 egui::UiBuilder::new()
@@ -80,7 +80,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
                         egui::Label::new(
                             egui::RichText::new(&state.status.activity)
                                 .font(theme::ui_font(12.0))
-                                .color(theme::ERROR),
+                                .color(theme::error()),
                         )
                         .truncate(),
                     );
@@ -103,7 +103,7 @@ fn empty(ui: &mut Ui, msg: &str) {
         Align2::CENTER_CENTER,
         msg,
         theme::ui_font(13.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
 }
 
@@ -111,7 +111,7 @@ fn tool(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
     let resp = resp.on_hover_text(tip);
     if enabled && resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, theme::BG_BUTTON);
+        ui.painter().rect_filled(rect, 4.0, theme::bg_button());
     }
     ui.painter().text(
         rect.center(),
@@ -119,9 +119,9 @@ fn tool(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> bool {
         glyph,
         theme::ui_font(14.0),
         if enabled {
-            theme::TEXT_EMPHASIS
+            theme::text_emphasis()
         } else {
-            theme::TEXT_DIM
+            theme::text_dim()
         },
     );
     enabled && resp.clicked()
@@ -134,14 +134,14 @@ fn list_column(ui: &mut Ui, d: &RunDialog, cmds: &mut Vec<Command>) {
         let add = ui.menu_button(
             egui::RichText::new("+")
                 .font(theme::ui_font(14.0))
-                .color(theme::TEXT_EMPHASIS),
+                .color(theme::text_emphasis()),
             |ui| {
                 ui.set_min_width(180.0);
                 widgets::text(
                     ui,
                     "Add New Configuration",
                     theme::ui_font(12.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
                 for k in RunKind::offered() {
                     if ui.button(k.title()).clicked() {
@@ -185,7 +185,7 @@ fn list_column(ui: &mut Ui, d: &RunDialog, cmds: &mut Vec<Command>) {
                     ui,
                     kind.title(),
                     theme::ui_font(12.0),
-                    theme::TEXT_SECONDARY,
+                    theme::text_secondary(),
                 );
             });
             for (i, c) in items {
@@ -200,7 +200,7 @@ fn list_column(ui: &mut Ui, d: &RunDialog, cmds: &mut Vec<Command>) {
                         ui.painter().circle_filled(
                             pos2(resp.rect.right() - 10.0, resp.rect.center().y),
                             3.0,
-                            theme::ERROR,
+                            theme::error(),
                         );
                         resp.on_hover_text(e)
                     }
@@ -316,9 +316,9 @@ fn form(
                     daedalus_core::project::tilde(&l.cwd),
                     l.command_line()
                 ),
-                theme::TEXT,
+                theme::text(),
             ),
-            Err(e) => (e, theme::ERROR),
+            Err(e) => (e, theme::error()),
         };
         widgets::card(ui, egui::Margin::symmetric(10, 8), |ui| {
             ui.add(

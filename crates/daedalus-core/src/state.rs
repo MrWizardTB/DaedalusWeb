@@ -630,6 +630,11 @@ pub struct AppState {
 pub struct SettingsUi {
     pub page: SettingsPage,
     pub draft: Option<Config>,
+    /// User themes and fonts found on disk (`None` until scanned).
+    pub appearance: Option<crate::themes::AppearanceScan>,
+    pub scanning_appearance: bool,
+    /// Result of the last theme export.
+    pub theme_note: Option<(String, bool)>,
 }
 
 impl AppState {
@@ -1069,6 +1074,77 @@ impl AppState {
                 }
             }
             Command::NewFromTemplate(name) => self.new_from_template(&name),
+            Command::ScanAppearance => {
+                if self.settings.scanning_appearance {
+                    return None;
+                }
+                self.settings.scanning_appearance = true;
+                return Some(Command::ScanAppearance);
+            }
+            Command::AppearanceScanned(scan) => {
+                self.settings.scanning_appearance = false;
+                self.settings.appearance = Some(scan);
+            }
+            Command::SaveThemeFile(_) => return Some(cmd),
+            Command::ThemeFileSaved(result) => {
+                self.settings.theme_note = Some(match result {
+                    Ok(m) => (m, true),
+                    Err(e) => (e, false),
+                });
+                self.settings.scanning_appearance = true;
+                return Some(Command::ScanAppearance);
+            }
+            Command::SetKeybinding { action, chord } => {
+                if let Some(draft) = &mut self.settings.draft {
+                    match chord {
+                        Some(c) => draft.keymap.overrides.insert(action, c),
+                        None => draft.keymap.overrides.remove(&action),
+                    };
+                }
+            }
+            Command::ResetKeymap => {
+                if let Some(draft) = &mut self.settings.draft {
+                    draft.keymap.overrides.clear();
+                }
+            }
+            Command::ReformatFile => return self.reformat_file(),
+            Command::RunFormatter { .. } => return Some(cmd),
+            Command::Formatted {
+                tab,
+                version,
+                tool,
+                result,
+            } => {
+                let name = crate::dev_tools::find(tool).map_or(tool, |t| t.name);
+                match result {
+                    Ok(text) => match self.editors.get_mut(tab) {
+                        Some(t) if t.buffer.version() == version => {
+                            let before = t.buffer.version();
+                            t.buffer.replace_all(&text);
+                            let changed = t.buffer.version() != before;
+                            t.sync_syntax();
+                            let msg = if changed {
+                                format!("Reformatted with {name} (Ctrl+Z undoes it)")
+                            } else {
+                                format!("Already formatted ({name})")
+                            };
+                            self.report(msg, false);
+                        }
+                        _ => self.report("File changed while formatting; try again", true),
+                    },
+                    Err(e) => self.report(e, true),
+                }
+            }
+            Command::LintProject => self.run_dev_tool(crate::dev_tools::ToolKind::Linter),
+            Command::TestProject => self.run_dev_tool(crate::dev_tools::ToolKind::TestRunner),
+            Command::AutoSave => {
+                for i in 0..self.editors.len() {
+                    let t = &self.editors[i];
+                    if t.path.is_some() && t.buffer.is_dirty() {
+                        self.save_tab(i);
+                    }
+                }
+            }
             Command::ApplySettings | Command::SettingsOk => {
                 if let Some(draft) = &self.settings.draft
                     && *draft != self.config
@@ -1679,6 +1755,79 @@ impl AppState {
 
     /// Run › Run Current File: save, then run the active file by its `#!`
     /// line or extension. Works without a project.
+    /// Code › Reformat File: the first installed formatter for the active
+    /// editor's language (effect: the app runs it off the UI thread).
+    fn reformat_file(&mut self) -> Option<Command> {
+        let i = self.active_editor?;
+        let tab = &self.editors[i];
+        let lang = tab.language.display_name();
+        let mut known = crate::dev_tools::formatters_for(lang).peekable();
+        if known.peek().is_none() {
+            self.report(format!("No formatter is known for {lang}"), true);
+            return None;
+        }
+        let Some(tool) = known.find(|t| crate::dev_tools::installed(t).is_some()) else {
+            let names: Vec<_> = crate::dev_tools::formatters_for(lang)
+                .map(|t| t.name)
+                .collect();
+            self.report(
+                format!(
+                    "No {lang} formatter installed ({}); install one in Plugins › Formatters",
+                    names.join(", ")
+                ),
+                true,
+            );
+            return None;
+        };
+        let file_name = tab
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tab.title.clone());
+        let dir = tab
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf)
+            .or_else(|| self.project.root.clone());
+        Some(Command::RunFormatter {
+            tab: i,
+            version: tab.buffer.version(),
+            tool: tool.id,
+            text: tab.buffer.rope().to_string(),
+            file_name,
+            dir,
+        })
+    }
+
+    /// Code › Lint Project / Run › Test Project.
+    fn run_dev_tool(&mut self, kind: crate::dev_tools::ToolKind) {
+        let Some(root) = self.project.root.clone() else {
+            self.report("Open a project first", true);
+            return;
+        };
+        let Some((tool, program, args)) = crate::dev_tools::first_runner(kind) else {
+            let what = match kind {
+                crate::dev_tools::ToolKind::Linter => "linter (Plugins › Linters)",
+                _ => "test runner (Plugins › Testing)",
+            };
+            self.report(format!("No {what} is installed for this edition"), true);
+            return;
+        };
+        if !self.save_all() {
+            return;
+        }
+        let launch = run::Launch {
+            name: tool.name.to_owned(),
+            program: program.to_owned(),
+            args,
+            cwd: root,
+            env: Vec::new(),
+        };
+        self.launch_adhoc(tool.name, launch, true);
+    }
+
     fn run_current_file(&mut self) {
         let Some(tab) = self.active_tab() else {
             self.report("Open a file to run it", true);
@@ -2623,6 +2772,52 @@ mod tests {
         assert!(s.status.error);
         assert_eq!(s.apply(Command::ToggleMinimap), vec![Command::SaveConfig]);
         assert!(s.apply(Command::NextTab).is_empty());
+    }
+
+    #[test]
+    fn keybindings_edit_the_draft_and_formatter_output_checks_the_version() {
+        let mut s = AppState::default();
+        s.apply(Command::ShowSettingsPage(SettingsPage::Keymap));
+        s.apply(Command::SetKeybinding {
+            action: "ReformatFile".into(),
+            chord: Some("Ctrl+Shift+F".into()),
+        });
+        let draft = s.settings.draft.as_ref().unwrap();
+        assert_eq!(draft.keymap.overrides["ReformatFile"], "Ctrl+Shift+F");
+        s.apply(Command::ResetKeymap);
+        assert!(
+            s.settings
+                .draft
+                .as_ref()
+                .unwrap()
+                .keymap
+                .overrides
+                .is_empty()
+        );
+
+        s.open_tab(EditorTab::new(
+            "a.rs",
+            None,
+            TextBuffer::from_text("fn  x(){}"),
+        ));
+        let tab = s.active_editor.unwrap();
+        let v = s.editors[tab].buffer.version();
+        s.apply(Command::Formatted {
+            tab,
+            version: v + 1,
+            tool: "fmt-rustfmt",
+            result: Ok("fn x() {}\n".into()),
+        });
+        assert_eq!(s.editors[tab].buffer.rope().to_string(), "fn  x(){}");
+        s.apply(Command::Formatted {
+            tab,
+            version: v,
+            tool: "fmt-rustfmt",
+            result: Ok("fn x() {}\n".into()),
+        });
+        assert_eq!(s.editors[tab].buffer.rope().to_string(), "fn x() {}\n");
+        assert!(s.editors[tab].buffer.undo());
+        assert_eq!(s.editors[tab].buffer.rope().to_string(), "fn  x(){}");
     }
 
     #[test]

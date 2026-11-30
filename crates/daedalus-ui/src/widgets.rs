@@ -27,7 +27,7 @@ pub fn icon_toggle(
         let bg = if selected {
             theme::accent_tint(34)
         } else if resp.hovered() {
-            theme::HOVER
+            theme::hover()
         } else {
             Color32::TRANSPARENT
         };
@@ -50,7 +50,7 @@ fn pill_outer_width(text_w: f32, lead_w: f32, min_width: f32) -> f32 {
 pub fn pill_width(ui: &Ui, text: &str, lead: bool, min_width: f32) -> f32 {
     let galley =
         ui.painter()
-            .layout_no_wrap(text.into(), theme::ui_font(13.0), theme::TEXT_EMPHASIS);
+            .layout_no_wrap(text.into(), theme::ui_font(13.0), theme::text_emphasis());
     pill_outer_width(galley.size().x, if lead { 14.0 } else { 0.0 }, min_width)
 }
 
@@ -59,16 +59,16 @@ pub fn pill(ui: &mut Ui, text: &str, lead: Option<PillLead>, min_width: f32) -> 
     let font = theme::ui_font(13.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.into(), font, theme::TEXT_EMPHASIS);
+        .layout_no_wrap(text.into(), font, theme::text_emphasis());
     let lead_w = if lead.is_some() { 14.0 } else { 0.0 };
     let w = pill_outer_width(galley.size().x, lead_w, min_width);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let fill = if resp.hovered() {
-            theme::BORDER_BUTTON
+            theme::border_button()
         } else {
-            theme::BG_BUTTON
+            theme::bg_button()
         };
         p.rect_filled(rect, 6.0, fill);
         let mut x = rect.left() + 10.0;
@@ -91,13 +91,13 @@ pub fn pill(ui: &mut Ui, text: &str, lead: Option<PillLead>, min_width: f32) -> 
         p.galley(
             egui::pos2(x, cy - galley.size().y / 2.0),
             galley,
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
         icons::paint(
             p,
             icons::icon_rect(egui::pos2(rect.right() - 14.0, cy), 12.0),
             Icon::ChevronDown,
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
     resp
@@ -137,12 +137,12 @@ pub fn button_sized(
         _ => theme::semibold(13.0),
     };
     let (fill, fg, stroke) = match kind {
-        ButtonKind::Accent => (theme::ACCENT, theme::BG_EDITOR, Stroke::NONE),
-        ButtonKind::Primary => (theme::PRIMARY_BLUE, Color32::WHITE, Stroke::NONE),
+        ButtonKind::Accent => (theme::ACCENT, theme::bg_editor(), Stroke::NONE),
+        ButtonKind::Primary => (theme::primary_blue(), Color32::WHITE, Stroke::NONE),
         ButtonKind::Secondary => (
-            theme::BG_BUTTON,
-            theme::TEXT_EMPHASIS,
-            Stroke::new(1.0, theme::BORDER_BUTTON),
+            theme::bg_button(),
+            theme::text_emphasis(),
+            Stroke::new(1.0, theme::border_button()),
         ),
     };
     let galley = ui.painter().layout_no_wrap(text.into(), font, fg);
@@ -193,9 +193,9 @@ pub fn button_sized(
 pub fn vertical_label(ui: &mut Ui, text: &str, selected: bool) -> Response {
     let font = theme::ui_font(12.0);
     let color = if selected {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::ICON
+        theme::icon()
     };
     let galley = ui.painter().layout_no_wrap(text.into(), font, color);
     let size = vec2(26.0, galley.size().x + 16.0);
@@ -205,7 +205,7 @@ pub fn vertical_label(ui: &mut Ui, text: &str, selected: bool) -> Response {
             let bg = if selected {
                 theme::accent_tint(34)
             } else {
-                theme::HOVER
+                theme::hover()
             };
             ui.painter().rect_filled(rect, 6.0, bg);
         }
@@ -223,15 +223,15 @@ pub fn vertical_label(ui: &mut Ui, text: &str, selected: bool) -> Response {
 /// takes the header's full height; the active tab gets an accent underline.
 pub fn header_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
     let (font, color) = if active {
-        (theme::semibold(12.0), theme::TEXT_EMPHASIS)
+        (theme::semibold(12.0), theme::text_emphasis())
     } else {
-        (theme::ui_font(12.0), theme::TEXT_SECONDARY)
+        (theme::ui_font(12.0), theme::text_secondary())
     };
     let galley = ui.painter().layout_no_wrap(text.into(), font, color);
     let h = ui.available_height().max(galley.size().y + 10.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 8.0, h), Sense::click());
     let color = if resp.hovered() && !active {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
         color
     };
@@ -247,7 +247,7 @@ pub fn header_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
         p.rect_filled(
             Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max),
             1.0,
-            theme::BORDER_BUTTON,
+            theme::border_button(),
         );
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -258,13 +258,13 @@ pub fn chip(ui: &mut Ui, text: &str) -> Response {
     let font = theme::ui_font(12.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.into(), font, theme::TEXT_EMPHASIS);
+        .layout_no_wrap(text.into(), font, theme::text_emphasis());
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(16.0, 4.0), Sense::hover());
-    ui.painter().rect_filled(rect, 5.0, theme::BG_BUTTON);
+    ui.painter().rect_filled(rect, 5.0, theme::bg_button());
     ui.painter().galley(
         rect.center() - galley.size() / 2.0,
         galley,
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
     resp
 }
@@ -282,7 +282,7 @@ pub fn text(ui: &mut Ui, s: impl Into<String>, font: FontId, color: Color32) -> 
 pub fn hairline(ui: &mut Ui) {
     let r = ui.available_rect_before_wrap();
     ui.painter()
-        .hline(r.x_range(), r.top(), Stroke::new(1.0, theme::BORDER));
+        .hline(r.x_range(), r.top(), Stroke::new(1.0, theme::border()));
 }
 
 pub fn corner(r: u8) -> CornerRadius {
@@ -295,7 +295,7 @@ pub fn checkbox(ui: &mut Ui, on: bool, label: &str) -> Response {
     let font = theme::ui_font(13.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(label.into(), font, theme::TEXT_EMPHASIS);
+        .layout_no_wrap(label.into(), font, theme::text_emphasis());
     let size = vec2(14.0 + 8.0 + galley.size().x, galley.size().y.max(20.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
@@ -311,19 +311,19 @@ pub fn checkbox(ui: &mut Ui, on: bool, label: &str) -> Response {
                 egui::pos2(bx.left() + 6.0, bx.bottom() - 3.5),
                 egui::pos2(bx.right() - 3.0, bx.top() + 3.5),
             ];
-            p.add(egui::Shape::line(pts, Stroke::new(1.6, theme::BG_EDITOR)));
+            p.add(egui::Shape::line(pts, Stroke::new(1.6, theme::bg_editor())));
         } else {
             let stroke = if resp.hovered() {
-                theme::TEXT_SECONDARY
+                theme::text_secondary()
             } else {
-                theme::TEXT_DIM
+                theme::text_dim()
             };
             p.rect_stroke(bx, 3.0, Stroke::new(1.0, stroke), StrokeKind::Inside);
         }
         p.galley(
             egui::pos2(bx.right() + 8.0, rect.center().y - galley.size().y / 2.0),
             galley,
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
     }
     resp
@@ -333,31 +333,34 @@ pub fn checkbox(ui: &mut Ui, on: bool, label: &str) -> Response {
 pub fn kbd(ui: &mut Ui, text: &str) -> Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(text.into(), theme::mono(11.0), theme::TEXT_DIM);
+        .layout_no_wrap(text.into(), theme::mono(11.0), theme::text_dim());
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(12.0, 4.0), Sense::hover());
     ui.painter().rect(
         rect,
         4.0,
-        theme::BG_BAR,
-        Stroke::new(1.0, theme::BORDER_INPUT),
+        theme::bg_bar(),
+        Stroke::new(1.0, theme::border_input()),
         StrokeKind::Inside,
     );
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT_DIM);
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        theme::text_dim(),
+    );
     resp
 }
 
 /// Rounded filter chip ("All", "Files"): accent fill when active.
 pub fn filter_chip(ui: &mut Ui, text: &str, active: bool) -> Response {
     let (font, fg, bg) = if active {
-        (theme::semibold(12.0), theme::BG_EDITOR, theme::ACCENT)
+        (theme::semibold(12.0), theme::bg_editor(), theme::ACCENT)
     } else {
-        (theme::ui_font(12.0), theme::TEXT, theme::BG_BUTTON)
+        (theme::ui_font(12.0), theme::text(), theme::bg_button())
     };
     let galley = ui.painter().layout_no_wrap(text.into(), font, fg);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(18.0, 6.0), Sense::click());
     let bg = if resp.hovered() && !active {
-        theme::BORDER_BUTTON
+        theme::border_button()
     } else {
         bg
     };
@@ -369,7 +372,7 @@ pub fn filter_chip(ui: &mut Ui, text: &str, active: bool) -> Response {
 
 /// Small grey label above a form field ("Project name").
 pub fn field_label(ui: &mut Ui, label: &str) {
-    text(ui, label, theme::ui_font(12.0), theme::TEXT_SECONDARY);
+    text(ui, label, theme::ui_font(12.0), theme::text_secondary());
 }
 
 /// Single-line text box of `width` × `height`. Returns the new text when the
@@ -404,8 +407,8 @@ pub fn text_input_sized(
     let edit = egui::TextEdit::singleline(&mut s)
         .id_salt(id_salt)
         .font(font)
-        .text_color(theme::TEXT_EMPHASIS)
-        .hint_text(egui::RichText::new(hint).color(theme::TEXT_DIM))
+        .text_color(theme::text_emphasis())
+        .hint_text(egui::RichText::new(hint).color(theme::text_dim()))
         .margin(egui::Margin::symmetric(10, 7))
         .align(egui::Align2::LEFT_CENTER);
     let resp = ui.add_sized(size, edit);
@@ -413,7 +416,7 @@ pub fn text_input_sized(
         ui.painter().rect_stroke(
             resp.rect,
             6.0,
-            Stroke::new(1.0, theme::ERROR),
+            Stroke::new(1.0, theme::error()),
             StrokeKind::Inside,
         );
     } else if resp.has_focus() {
@@ -460,7 +463,7 @@ pub fn labelled_input(
         )
         .0;
         if let Some(e) = error {
-            text(ui, e, theme::ui_font(12.0), theme::ERROR);
+            text(ui, e, theme::ui_font(12.0), theme::error());
         }
     });
     out
@@ -478,13 +481,13 @@ pub fn dropdown(
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
         for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            s.weak_bg_fill = theme::BG_EDITOR;
-            s.bg_stroke = Stroke::new(1.0, theme::BORDER_INPUT);
-            s.fg_stroke = Stroke::new(1.0, theme::TEXT_EMPHASIS);
+            s.weak_bg_fill = theme::bg_editor();
+            s.bg_stroke = Stroke::new(1.0, theme::border_input());
+            s.fg_stroke = Stroke::new(1.0, theme::text_emphasis());
         }
         ui.spacing_mut().interact_size.y = 32.0;
         egui::ComboBox::from_id_salt(id_salt)
-            .selected_text(egui::RichText::new(current).color(theme::TEXT_EMPHASIS))
+            .selected_text(egui::RichText::new(current).color(theme::text_emphasis()))
             .width(width)
             .height(320.0)
             .show_ui(ui, |ui| {
@@ -502,17 +505,17 @@ pub fn dropdown(
 pub fn link(ui: &mut Ui, label: &str) -> Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.into(), theme::ui_font(13.0), theme::INFO);
+        .layout_no_wrap(label.into(), theme::ui_font(13.0), theme::info());
     let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
         ui.painter().hline(
             rect.x_range(),
             rect.bottom() - 0.5,
-            Stroke::new(1.0, theme::INFO),
+            Stroke::new(1.0, theme::info()),
         );
     }
-    ui.painter().galley(rect.min, galley, theme::INFO);
+    ui.painter().galley(rect.min, galley, theme::info());
     resp
 }
 
@@ -520,9 +523,9 @@ pub fn link(ui: &mut Ui, label: &str) -> Response {
 pub fn nav_item(ui: &mut Ui, label: &str, selected: bool, dim: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
     let bg = if selected {
-        Some(theme::SELECTION)
+        Some(theme::selection())
     } else if resp.hovered() {
-        Some(theme::HOVER)
+        Some(theme::hover())
     } else {
         None
     };
@@ -530,9 +533,9 @@ pub fn nav_item(ui: &mut Ui, label: &str, selected: bool, dim: bool) -> Response
         ui.painter().rect_filled(rect, 4.0, bg);
     }
     let color = match (selected, dim) {
-        (true, _) => theme::TEXT_EMPHASIS,
-        (false, true) => theme::TEXT_DIM,
-        (false, false) => theme::TEXT,
+        (true, _) => theme::text_emphasis(),
+        (false, true) => theme::text_dim(),
+        (false, false) => theme::text(),
     };
     ui.painter().text(
         egui::pos2(rect.left() + 10.0, rect.center().y),
@@ -553,7 +556,7 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: &str, mono: bool, last: bool, line:
         Align2::LEFT_CENTER,
         key,
         theme::ui_font(13.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let font = if mono {
         theme::mono(12.0)
@@ -567,7 +570,7 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: &str, mono: bool, last: bool, line:
         Align2::RIGHT_CENTER,
         value,
         font,
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
     if !last {
         p.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, line));
@@ -577,8 +580,8 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: &str, mono: bool, last: bool, line:
 /// Rounded card (BG_CARD fill) around `add`.
 pub fn card<R>(ui: &mut Ui, pad: egui::Margin, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .fill(theme::BG_CARD)
-        .stroke(Stroke::new(1.0, theme::BG_EDITOR))
+        .fill(theme::bg_card())
+        .stroke(Stroke::new(1.0, theme::bg_editor()))
         .corner_radius(8)
         .inner_margin(pad)
         .show(ui, |ui| {

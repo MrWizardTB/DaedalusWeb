@@ -33,6 +33,14 @@ pub struct DaedalusApp {
     /// Zoom factor before the user's UI-zoom setting (`DAEDALUS_PPP`).
     base_zoom: f32,
     applied_zoom_percent: u32,
+    /// Theme name and user themes last applied (Settings › Appearance).
+    applied_theme: Option<(String, Vec<daedalus_core::themes::ThemeFile>)>,
+    /// UI and editor font paths last applied.
+    applied_fonts: Option<(String, String)>,
+    applied_keymap: Option<std::collections::BTreeMap<String, String>>,
+    /// Last keyboard/mouse activity, for Editor › Save files automatically.
+    last_activity: Instant,
+    was_focused: bool,
     index_job: Option<IndexJob>,
     processes: Processes,
     /// Running language servers, one per server family.
@@ -110,6 +118,11 @@ impl DaedalusApp {
             config_path,
             base_zoom,
             applied_zoom_percent: 0,
+            applied_theme: None,
+            applied_fonts: None,
+            applied_keymap: None,
+            last_activity: Instant::now(),
+            was_focused: true,
             index_job: None,
             processes: Processes::default(),
             lsp: Default::default(),
@@ -206,6 +219,10 @@ impl DaedalusApp {
         }
         // A focused terminal gets Ctrl+letter keys (Ctrl+C, Ctrl+D, Ctrl+R…);
         // shortcuts with Alt or function keys still work.
+        // Settings › Keymap is recording a new shortcut: keys go there.
+        if daedalus_ui::actions::recording() {
+            return;
+        }
         let terminal_focused = daedalus_ui::windows::terminal::is_focused(ctx);
         let keymap = &self.keymap;
         let bus = &mut self.bus;
@@ -227,6 +244,123 @@ impl DaedalusApp {
         if pct != self.applied_zoom_percent {
             self.applied_zoom_percent = pct;
             ctx.set_zoom_factor(self.base_zoom * pct as f32 / 100.0);
+        }
+    }
+
+    /// Theme and fonts from the config — or from the Settings draft while
+    /// the dialog is open, so choices preview at once (Cancel reverts).
+    fn apply_appearance(&mut self, ctx: &egui::Context) {
+        let a = self
+            .state
+            .settings
+            .draft
+            .as_ref()
+            .map_or(&self.state.config.appearance, |d| &d.appearance)
+            .clone();
+        let user = self
+            .state
+            .settings
+            .appearance
+            .as_ref()
+            .map(|s| s.themes.clone())
+            .unwrap_or_default();
+        if self.applied_theme.is_none() && self.state.settings.appearance.is_none() {
+            // User themes and fonts are listed once, in the background.
+            self.bus.push(Command::ScanAppearance);
+        }
+        let theme_key = (a.theme.clone(), user);
+        if self.applied_theme.as_ref() != Some(&theme_key) {
+            let (palette, bad) = daedalus_ui::theme::resolve(&theme_key.0, &theme_key.1);
+            if !bad.is_empty() {
+                self.state.report(
+                    format!(
+                        "Theme \"{}\": unknown keys or colours ignored: {}",
+                        theme_key.0,
+                        bad.join(", ")
+                    ),
+                    true,
+                );
+            }
+            daedalus_ui::theme::set_palette(ctx, palette);
+            self.applied_theme = Some(theme_key);
+        }
+        let font_key = (a.ui_font.clone(), a.editor_font.clone());
+        if self.applied_fonts.as_ref() != Some(&font_key) {
+            let mut load = |path: &str, what: &str| -> Option<Vec<u8>> {
+                if path.is_empty() {
+                    return None;
+                }
+                match daedalus_core::themes::read_font(std::path::Path::new(path)) {
+                    Ok(b) => Some(b),
+                    Err(e) => {
+                        self.state
+                            .report(format!("Cannot use {what} font {path}: {e}"), true);
+                        None
+                    }
+                }
+            };
+            let fonts = daedalus_ui::theme::UserFonts {
+                ui: load(&font_key.0, "interface"),
+                editor: load(&font_key.1, "editor"),
+            };
+            daedalus_ui::theme::install_fonts(ctx, fonts);
+            self.applied_fonts = Some(font_key);
+        }
+    }
+
+    /// Settings › Keymap: rebuild the shortcut table when the user's
+    /// bindings change.
+    fn apply_keymap(&mut self) {
+        let o = &self.state.config.keymap.overrides;
+        if self.applied_keymap.as_ref() != Some(o) {
+            daedalus_ui::actions::set_overrides(o);
+            self.keymap = daedalus_ui::actions::keymap();
+            self.applied_keymap = Some(o.clone());
+        }
+    }
+
+    /// Editor › Save files automatically.
+    fn auto_save(&mut self, ctx: &egui::Context) {
+        use daedalus_core::config::AutoSave;
+        let mode = self.state.config.editor.autosave;
+        let (active, focused) = ctx.input(|i| {
+            let active = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Text(_)
+                        | egui::Event::Key { .. }
+                        | egui::Event::Paste(_)
+                        | egui::Event::PointerButton { .. }
+                )
+            });
+            (active, i.viewport().focused.unwrap_or(true))
+        });
+        let now = Instant::now();
+        if active {
+            self.last_activity = now;
+        }
+        let lost_focus = self.was_focused && !focused;
+        self.was_focused = focused;
+        let pending = self
+            .state
+            .editors
+            .iter()
+            .any(|t| t.path.is_some() && t.buffer.is_dirty());
+        if !pending {
+            return;
+        }
+        match mode {
+            AutoSave::Off => {}
+            AutoSave::OnFocusLoss if lost_focus => self.bus.push(Command::AutoSave),
+            AutoSave::OnFocusLoss => {}
+            AutoSave::AfterDelay => {
+                let idle = now.duration_since(self.last_activity);
+                if idle >= Duration::from_secs(1) {
+                    self.bus.push(Command::AutoSave);
+                } else {
+                    ctx.request_repaint_after(Duration::from_secs(1) - idle);
+                }
+            }
         }
     }
 
@@ -472,6 +606,55 @@ impl DaedalusApp {
                         true,
                     );
                 }
+            }
+            Command::RunFormatter {
+                tab,
+                version,
+                tool,
+                text,
+                file_name,
+                dir,
+            } => {
+                let started = self.spawn_job(ctx, "formatter", move |send| {
+                    let result = match daedalus_core::dev_tools::find(tool) {
+                        Some(t) => daedalus_core::dev_tools::format_text(
+                            t,
+                            &text,
+                            &file_name,
+                            dir.as_deref(),
+                            Duration::from_secs(20),
+                        ),
+                        None => Err(format!("Unknown formatter {tool}")),
+                    };
+                    send(Command::Formatted {
+                        tab,
+                        version,
+                        tool,
+                        result,
+                    });
+                });
+                if let Err(e) = started {
+                    self.state.report(e, true);
+                }
+            }
+            Command::ScanAppearance => {
+                let started = self.spawn_job(ctx, "appearance", |send| {
+                    send(Command::AppearanceScanned(daedalus_core::themes::scan()));
+                });
+                if let Err(e) = started {
+                    self.bus
+                        .push(Command::AppearanceScanned(Default::default()));
+                    self.state.report(e, true);
+                }
+            }
+            Command::SaveThemeFile(theme) => {
+                let result = daedalus_core::themes::themes_dir()
+                    .ok_or_else(|| "No settings folder on this system".to_owned())
+                    .and_then(|dir| {
+                        daedalus_core::themes::save_theme(&dir, &theme).map_err(|e| e.to_string())
+                    })
+                    .map(|p| format!("Saved {}", p.display()));
+                self.bus.push(Command::ThemeFileSaved(result));
             }
             Command::IndexProject(root) => self.start_index(ctx, root),
             Command::StartRun(cfg) => {
@@ -895,6 +1078,9 @@ impl eframe::App for DaedalusApp {
         self.poll_lsp();
         self.watch_tree();
         self.apply_zoom(&ctx);
+        self.apply_appearance(&ctx);
+        self.apply_keymap();
+        self.auto_save(&ctx);
         self.handle_input(&ctx);
         daedalus_ui::show(ui, &self.state, &mut self.bus);
         self.process_commands(&ctx);

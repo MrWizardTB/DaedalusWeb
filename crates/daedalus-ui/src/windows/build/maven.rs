@@ -23,11 +23,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let m = &state.maven;
     let p = ui.painter().clone();
     let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_H));
-    p.rect_filled(bar, 0.0, theme::BG_BAR);
+    p.rect_filled(bar, 0.0, theme::bg_bar());
     p.hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let t = p.text(
         pos2(bar.left() + 12.0, bar.center().y),
@@ -42,14 +42,14 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             .interact(r, ui.scope_id().with(("maven_bar", glyph)), Sense::click())
             .on_hover_text(tip);
         if resp.hovered() {
-            ui.painter().rect_filled(r, 3.0, theme::HOVER);
+            ui.painter().rect_filled(r, 3.0, theme::hover());
         }
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             glyph,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         resp.clicked()
     };
@@ -67,7 +67,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         ui.allocate_rect(full, Sense::hover());
         return;
@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         crate::widgets::elide(ui, &info.name, theme::ui_font(12.0), bar.width() - 200.0),
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     if button(ui, bar.right() - 42.0, "✎", "Open pom.xml") {
         bus.push(Command::OpenFile(info.pom.clone()));
@@ -98,14 +98,14 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     p.hline(
         foot.x_range(),
         foot.top() + 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let ours = state.run.config_name.starts_with("mvn ");
     let dot = match (&state.run.status, ours) {
         (RunStatus::Running, true) => theme::ACCENT,
-        (RunStatus::Finished { success: false, .. }, true) => theme::ERROR,
-        (_, true) => theme::SUCCESS,
-        _ => theme::TEXT_DIM,
+        (RunStatus::Finished { success: false, .. }, true) => theme::error(),
+        (_, true) => theme::success(),
+        _ => theme::text_dim(),
     };
     let d = p.text(
         pos2(foot.left() + 12.0, foot.center().y),
@@ -126,7 +126,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         Align2::LEFT_CENTER,
         last,
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let right = format!(
         "{} · Java {}",
@@ -139,7 +139,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::RIGHT_CENTER,
             right,
             theme::ui_font(12.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
 
@@ -159,7 +159,11 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     phase_tree(&mut tui, state, bus);
     if ours {
         let c = Rect::from_min_max(pos2(body.left(), tree.bottom()), body.max);
-        p.hline(c.x_range(), c.top() + 0.5, Stroke::new(1.0, theme::BORDER));
+        p.hline(
+            c.x_range(),
+            c.top() + 0.5,
+            Stroke::new(1.0, theme::border()),
+        );
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(c.shrink2(vec2(0.0, 1.0))));
         cui.set_clip_rect(c);
         crate::windows::main_window::run_console(&mut cui, state);

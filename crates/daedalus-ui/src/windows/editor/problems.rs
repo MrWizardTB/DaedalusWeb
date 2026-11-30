@@ -12,9 +12,9 @@ const ROW_H: f32 = 30.0;
 
 pub fn severity_color(s: Severity) -> Color32 {
     match s {
-        Severity::Error => theme::ERROR,
-        Severity::Warning => theme::WARNING,
-        Severity::Info => theme::INFO,
+        Severity::Error => theme::error(),
+        Severity::Warning => theme::warning(),
+        Severity::Info => theme::info(),
     }
 }
 
@@ -58,9 +58,9 @@ pub fn header(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     ] {
         let hidden = state.problems.hidden.contains(&sev);
         let color = if hidden {
-            theme::TEXT_DIM
+            theme::text_dim()
         } else if sev == Severity::Info {
-            theme::TEXT_SECONDARY
+            theme::text_secondary()
         } else {
             severity_color(sev)
         };
@@ -70,7 +70,7 @@ pub fn header(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(galley.size().x + 18.0, 22.0), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(rect, 4.0, theme::HOVER);
+            ui.painter().rect_filled(rect, 4.0, theme::hover());
         }
         paint_severity(
             ui.painter(),
@@ -147,7 +147,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         if !state.lsp_status.is_empty() {
             ui.painter().text(
@@ -155,7 +155,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 Align2::CENTER_CENTER,
                 &state.lsp_status,
                 theme::ui_font(12.0),
-                theme::TEXT_DIM,
+                theme::text_dim(),
             );
         }
         return;
@@ -171,12 +171,12 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 let p = ui.painter();
                 if resp.hovered() {
-                    p.rect_filled(rect, 0.0, theme::HOVER);
+                    p.rect_filled(rect, 0.0, theme::hover());
                 }
                 p.hline(
                     rect.x_range(),
                     rect.bottom() - 0.5,
-                    Stroke::new(1.0, theme::BG_CARD),
+                    Stroke::new(1.0, theme::bg_card()),
                 );
                 let cy = rect.center().y;
                 match row {
@@ -187,7 +187,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                             Align2::LEFT_CENTER,
                             name,
                             theme::semibold(13.0),
-                            theme::TEXT_EMPHASIS,
+                            theme::text_emphasis(),
                         );
                         let dir = path
                             .parent()
@@ -201,7 +201,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                             Align2::LEFT_CENTER,
                             format!("{dir}  ·  {n}"),
                             theme::ui_font(12.0),
-                            theme::TEXT_DIM,
+                            theme::text_dim(),
                         );
                     }
                     Row::Item(d) => {
@@ -217,7 +217,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                             Align2::RIGHT_CENTER,
                             loc,
                             theme::ui_font(12.0),
-                            theme::TEXT_DIM,
+                            theme::text_dim(),
                         );
                         let mut msg = d.message.clone();
                         if let Some(code) = &d.code {
@@ -232,7 +232,7 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                             Align2::LEFT_CENTER,
                             msg,
                             theme::ui_font(13.0),
-                            theme::TEXT,
+                            theme::text(),
                         );
                         if resp.clicked() {
                             bus.push(Command::JumpToDiagnostic {

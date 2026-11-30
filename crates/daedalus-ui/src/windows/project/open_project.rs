@@ -138,7 +138,7 @@ fn body(ui: &mut Ui, st: &mut DialogState, open: &mut bool) {
         ui,
         "Project directory",
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -158,14 +158,14 @@ fn body(ui: &mut Ui, st: &mut DialogState, open: &mut bool) {
     });
     ui.add_space(10.0);
     if let Some(e) = &st.error {
-        widgets::text(ui, e.as_str(), theme::ui_font(12.0), theme::ERROR);
+        widgets::text(ui, e.as_str(), theme::ui_font(12.0), theme::error());
         return;
     }
     let row_h = 26.0;
     let dirs = st.dirs.clone();
     let frame = egui::Frame::new()
-        .fill(theme::BG_EDITOR)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER_INPUT))
+        .fill(theme::bg_editor())
+        .stroke(egui::Stroke::new(1.0, theme::border_input()))
         .corner_radius(5);
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
@@ -177,20 +177,20 @@ fn body(ui: &mut Ui, st: &mut DialogState, open: &mut bool) {
                     let (rect, resp) =
                         ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                     if resp.hovered() {
-                        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+                        ui.painter().rect_filled(rect, 0.0, theme::hover());
                     }
                     icons::paint(
                         ui.painter(),
                         icons::icon_rect(pos2(rect.left() + 18.0, rect.center().y), 16.0),
                         Icon::Folder,
-                        theme::ICON,
+                        theme::icon(),
                     );
                     ui.painter().text(
                         pos2(rect.left() + 36.0, rect.center().y),
                         Align2::LEFT_CENTER,
                         name,
                         theme::ui_font(13.0),
-                        theme::TEXT,
+                        theme::text(),
                     );
                     // Clicking enters the folder; Open opens the current path.
                     if resp.clicked() {

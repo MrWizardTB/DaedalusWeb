@@ -31,7 +31,7 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             pos2(full.left() + NAV_W, footer.top()),
         );
         let list = Rect::from_min_max(pos2(nav.right() + 1.0, header.bottom()), footer.right_top());
-        let line = Stroke::new(1.0, theme::BORDER);
+        let line = Stroke::new(1.0, theme::border());
         ui.painter()
             .hline(header.x_range(), header.bottom() - 0.5, line);
         ui.painter()
@@ -93,7 +93,7 @@ fn header_row(ui: &mut Ui, rect: Rect, view: &PluginsView, cmds: &mut Vec<Comman
         } else {
             "Rescan"
         };
-        if widgets::icon_button(ui, Icon::Refresh, theme::ICON, tip).clicked() && !view.scanning {
+        if widgets::icon_button(ui, Icon::Refresh, theme::icon(), tip).clicked() && !view.scanning {
             cmds.push(Command::Plugin(PluginAction::Rescan));
         }
         let w = (ui.available_width() - 40.0).clamp(140.0, 280.0);
@@ -138,7 +138,7 @@ fn plugin_list(ui: &mut Ui, rect: Rect, state: &AppState, cmds: &mut Vec<Command
             Align2::CENTER_CENTER,
             msg,
             theme::ui_font(13.0),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
         return;
     }
@@ -155,12 +155,15 @@ fn plugin_list(ui: &mut Ui, rect: Rect, state: &AppState, cmds: &mut Vec<Command
 
 fn category_color(c: PluginCategory) -> Color32 {
     match c {
-        PluginCategory::Languages => theme::INFO,
-        PluginCategory::Debugging => theme::ERROR,
-        PluginCategory::VersionControl => theme::syntax::KEYWORD,
-        PluginCategory::BuildTools => theme::SUCCESS,
-        PluginCategory::Database => theme::syntax::NUMBER,
-        PluginCategory::Profiling => theme::syntax::TYPE,
+        PluginCategory::Languages => theme::info(),
+        PluginCategory::Debugging => theme::error(),
+        PluginCategory::VersionControl => theme::syntax::keyword(),
+        PluginCategory::BuildTools => theme::success(),
+        PluginCategory::Formatters => theme::syntax::function(),
+        PluginCategory::Linters => theme::warning(),
+        PluginCategory::Testing => theme::syntax::string(),
+        PluginCategory::Database => theme::syntax::number(),
+        PluginCategory::Profiling => theme::syntax::ty(),
         PluginCategory::Daedalus => theme::ACCENT,
     }
 }
@@ -171,6 +174,9 @@ fn category_icon(c: PluginCategory) -> Icon {
         PluginCategory::Debugging => Icon::Bug,
         PluginCategory::VersionControl => Icon::Branch,
         PluginCategory::BuildTools => Icon::Build,
+        PluginCategory::Formatters => Icon::Script,
+        PluginCategory::Linters => Icon::Problems,
+        PluginCategory::Testing => Icon::TestFile,
         PluginCategory::Database => Icon::Database,
         PluginCategory::Profiling => Icon::Profiler,
         PluginCategory::Daedalus => Icon::Logo,
@@ -179,7 +185,7 @@ fn category_icon(c: PluginCategory) -> Icon {
 
 fn badge(ui: &Ui, rect: Rect, def: &PluginDef) {
     if !def.badge.is_empty() {
-        icons::paint_file(ui.painter(), rect, FileIcon::Lang(def.badge), theme::ICON);
+        icons::paint_file(ui.painter(), rect, FileIcon::Lang(def.badge), theme::icon());
         return;
     }
     ui.painter()
@@ -188,7 +194,7 @@ fn badge(ui: &Ui, rect: Rect, def: &PluginDef) {
         ui.painter(),
         rect.shrink(9.0),
         category_icon(def.category),
-        theme::BG_EDITOR,
+        theme::bg_editor(),
     );
 }
 
@@ -199,14 +205,14 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let selected = view.selected == Some(def.id);
     if selected {
-        ui.painter().rect_filled(rect, 0.0, theme::BG_CARD);
+        ui.painter().rect_filled(rect, 0.0, theme::bg_card());
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+        ui.painter().rect_filled(rect, 0.0, theme::hover());
     }
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::BG_BUTTON),
+        Stroke::new(1.0, theme::bg_button()),
     );
     if resp.clicked() {
         cmds.push(Command::Plugin(PluginAction::Select(def.id.to_owned())));
@@ -224,7 +230,7 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
     b.spacing_mut().item_spacing.x = 8.0;
     match status {
         None => {
-            widgets::text(&mut b, "Checking…", theme::ui_font(12.0), theme::TEXT_DIM);
+            widgets::text(&mut b, "Checking…", theme::ui_font(12.0), theme::text_dim());
         }
         Some(Detected::Missing)
             if let Some(tool) = daedalus_core::plugins::toolchain_for(def)
@@ -233,7 +239,12 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
             // One click: the official toolchain into this edition (no sudo).
             let installing = state.structure.installing;
             if installing == Some(tool) {
-                widgets::text(&mut b, "Installing…", theme::ui_font(12.0), theme::WARNING);
+                widgets::text(
+                    &mut b,
+                    "Installing…",
+                    theme::ui_font(12.0),
+                    theme::warning(),
+                );
             } else {
                 let own = daedalus_core::plugins::toolchain_for(def) == Some(tool);
                 let label = if own {
@@ -295,7 +306,7 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
                 &mut b,
                 "Bundled",
                 theme::ui_font(12.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         }
         Some(Detected::Found { .. }) => {
@@ -311,9 +322,9 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
                 }
             }
             let (text, color) = if enabled {
-                ("Installed", theme::SUCCESS)
+                ("Installed", theme::success())
             } else {
-                ("Disabled", theme::TEXT_DIM)
+                ("Disabled", theme::text_dim())
             };
             widgets::text(&mut b, text, theme::semibold(12.0), color);
         }
@@ -323,9 +334,9 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
     let text_w = (buttons.left() - 12.0 - left).max(60.0);
     let painter = ui.painter_at(rect);
     let name_color = if enabled {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::TEXT_SECONDARY
+        theme::text_secondary()
     };
     let name = painter.text(
         pos2(left, rect.top() + 14.0),
@@ -339,21 +350,21 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
         Align2::LEFT_TOP,
         format!("· {}", def.vendor),
         theme::ui_font(12.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     painter.text(
         pos2(left, rect.top() + 34.0),
         Align2::LEFT_TOP,
         widgets::elide(ui, def.description, theme::ui_font(12.0), text_w),
         theme::ui_font(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     let (mut meta, mut color) = meta_line(def, status, enabled);
     if let Some(daedalus_core::state::ServerPhase::Missing(why)) = lsp_phase(def, state)
         && why.starts_with("install failed")
     {
         meta = why.clone();
-        color = theme::ERROR;
+        color = theme::error();
     }
     painter.text(
         pos2(left, rect.top() + 54.0),
@@ -375,10 +386,10 @@ fn missing_prerequisite(
 
 fn meta_line(def: &PluginDef, status: Option<&Detected>, enabled: bool) -> (String, Color32) {
     match status {
-        None => ("…".into(), theme::TEXT_DIM),
+        None => ("…".into(), theme::text_dim()),
         Some(Detected::Bundled) => (
             format!("Built into {}", daedalus_core::edition::PRODUCT_NAME),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         ),
         Some(Detected::Found { path, version }) => {
             let mut s = path.display().to_string();
@@ -388,12 +399,16 @@ fn meta_line(def: &PluginDef, status: Option<&Detected>, enabled: bool) -> (Stri
             if !enabled {
                 s = format!("disabled · {s}");
             }
-            (s, theme::TEXT_DIM)
+            let used = daedalus_core::plugins::used_by(def);
+            if !used.is_empty() {
+                s = format!("Used by {} · {s}", used.join(", "));
+            }
+            (s, theme::text_dim())
         }
         Some(Detected::Missing) if def.install.is_empty() => {
-            (format!("Not found · {}", def.note), theme::WARNING)
+            (format!("Not found · {}", def.note), theme::warning())
         }
-        Some(Detected::Missing) => (format!("Not found · $ {}", def.install), theme::WARNING),
+        Some(Detected::Missing) => (format!("Not found · $ {}", def.install), theme::warning()),
     }
 }
 
@@ -417,13 +432,17 @@ fn footer_row(ui: &mut Ui, rect: Rect, state: &AppState) {
                 t.short(),
                 st.install_log.last().map(String::as_str).unwrap_or("")
             ),
-            theme::WARNING,
+            theme::warning(),
         ),
         (None, Some((msg, ok))) if !view.scanning => (
             msg.lines().next().unwrap_or("").to_owned(),
-            if *ok { theme::SUCCESS } else { theme::ERROR },
+            if *ok {
+                theme::success()
+            } else {
+                theme::error()
+            },
         ),
-        _ => (footer_text(view), theme::TEXT_SECONDARY),
+        _ => (footer_text(view), theme::text_secondary()),
     };
     ui.painter().text(
         pos2(rect.left() + 16.0, rect.center().y),

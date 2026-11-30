@@ -16,13 +16,15 @@ const ROW_H: f32 = 34.0;
 const FILE_H: f32 = 26.0;
 
 /// Colours of the log's commit dots, cycled per author.
-const DOTS: [egui::Color32; 5] = [
-    theme::SUCCESS,
-    theme::ACCENT,
-    theme::INFO,
-    theme::syntax::TYPE,
-    theme::TEXT_SECONDARY,
-];
+fn dots() -> [egui::Color32; 5] {
+    [
+        theme::success(),
+        theme::ACCENT,
+        theme::info(),
+        theme::syntax::ty(),
+        theme::text_secondary(),
+    ]
+}
 
 fn act(bus: &mut CommandBus, a: VcsAction) {
     bus.push(Command::Vcs(a));
@@ -31,9 +33,9 @@ fn act(bus: &mut CommandBus, a: VcsAction) {
 pub fn change_color(kind: ChangeKind) -> egui::Color32 {
     match kind {
         ChangeKind::Modified | ChangeKind::Renamed => theme::ACCENT,
-        ChangeKind::Added => theme::SUCCESS,
-        ChangeKind::Deleted | ChangeKind::Conflicted => theme::ERROR,
-        ChangeKind::Untracked => theme::TEXT_SECONDARY,
+        ChangeKind::Added => theme::success(),
+        ChangeKind::Deleted | ChangeKind::Conflicted => theme::error(),
+        ChangeKind::Untracked => theme::text_secondary(),
     }
 }
 
@@ -74,11 +76,11 @@ pub fn body(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 
 /// Changes · Log · Stash · Remotes, under the toolbar.
 fn tab_row(ui: &mut Ui, row: Rect, state: &AppState, snap: &RepoSnapshot, bus: &mut CommandBus) {
-    ui.painter().rect_filled(row, 0.0, theme::BG_BAR);
+    ui.painter().rect_filled(row, 0.0, theme::bg_bar());
     ui.painter().hline(
         row.x_range(),
         row.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut t = ui.new_child(
         egui::UiBuilder::new()
@@ -118,7 +120,7 @@ fn centered(ui: &mut Ui, msg: &str) {
         Align2::CENTER_CENTER,
         msg,
         theme::ui_font(13.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ui.allocate_rect(r, Sense::hover());
 }
@@ -130,21 +132,21 @@ fn section_header(ui: &mut Ui, text: &str) {
         Align2::LEFT_CENTER,
         text.to_uppercase(),
         theme::semibold(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ui.painter().hline(
         r.x_range(),
         r.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
 }
 
 fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, snap: &RepoSnapshot, bus: &mut CommandBus) {
-    ui.painter().rect_filled(bar, 0.0, theme::BG_BAR);
+    ui.painter().rect_filled(bar, 0.0, theme::bg_bar());
     ui.painter().hline(
         bar.x_range(),
         bar.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut t = ui.new_child(
         egui::UiBuilder::new()
@@ -156,10 +158,14 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, snap: &RepoSnapshot, bus: &
     branch_picker(&mut t, snap, bus);
     if let Some(busy) = &state.vcs.busy {
         // The sidebar is narrow: the running step shows on hover.
-        t.add(egui::Spinner::new().size(12.0).color(theme::TEXT_SECONDARY))
-            .on_hover_text(busy);
+        t.add(
+            egui::Spinner::new()
+                .size(12.0)
+                .color(theme::text_secondary()),
+        )
+        .on_hover_text(busy);
     } else if state.vcs.loading {
-        t.add(egui::Spinner::new().size(12.0).color(theme::TEXT_DIM));
+        t.add(egui::Spinner::new().size(12.0).color(theme::text_dim()));
     }
     t.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -194,7 +200,7 @@ fn toolbar(ui: &mut Ui, bar: Rect, state: &AppState, snap: &RepoSnapshot, bus: &
             }
         });
         if !state.vcs.last_output.trim().is_empty() && ui.available_width() > 60.0 {
-            widgets::text(ui, "Output", theme::ui_font(12.0), theme::TEXT_DIM)
+            widgets::text(ui, "Output", theme::ui_font(12.0), theme::text_dim())
                 .on_hover_text(state.vcs.last_output.trim());
         }
     });
@@ -205,10 +211,10 @@ fn bar_button(ui: &mut Ui, label: &str, count: Option<&str>) -> egui::Response {
     let font = theme::ui_font(13.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(label.into(), font.clone(), theme::TEXT);
+        .layout_no_wrap(label.into(), font.clone(), theme::text());
     let count_w = count.map_or(0.0, |c| {
         ui.painter()
-            .layout_no_wrap(c.into(), font.clone(), theme::SUCCESS)
+            .layout_no_wrap(c.into(), font.clone(), theme::success())
             .size()
             .x
             + 6.0
@@ -216,15 +222,15 @@ fn bar_button(ui: &mut Ui, label: &str, count: Option<&str>) -> egui::Response {
     let size = vec2(galley.size().x + count_w + 20.0, 24.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let fill = if resp.hovered() && ui.is_enabled() {
-        theme::HOVER.lerp_to_gamma(theme::BG_BUTTON, 0.4)
+        theme::hover().lerp_to_gamma(theme::bg_button(), 0.4)
     } else {
-        theme::BG_BUTTON
+        theme::bg_button()
     };
     ui.painter().rect_filled(rect, 4.0, fill);
     let color = if ui.is_enabled() {
-        theme::TEXT
+        theme::text()
     } else {
-        theme::TEXT_DIM
+        theme::text_dim()
     };
     ui.painter().galley(
         pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
@@ -237,7 +243,7 @@ fn bar_button(ui: &mut Ui, label: &str, count: Option<&str>) -> egui::Response {
             Align2::RIGHT_CENTER,
             c,
             font,
-            theme::SUCCESS,
+            theme::success(),
         );
     }
     resp
@@ -252,10 +258,10 @@ fn branch_picker(ui: &mut Ui, snap: &RepoSnapshot, bus: &mut CommandBus) {
     let resp = ui.add(
         egui::Button::new(
             RichText::new(label)
-                .color(theme::TEXT_EMPHASIS)
+                .color(theme::text_emphasis())
                 .font(theme::ui_font(13.0)),
         )
-        .fill(theme::BG_BUTTON)
+        .fill(theme::bg_button())
         .corner_radius(4),
     );
     egui::Popup::menu(&resp).show(|ui| {
@@ -264,7 +270,7 @@ fn branch_picker(ui: &mut Ui, snap: &RepoSnapshot, bus: &mut CommandBus) {
             ui,
             "Local branches",
             theme::ui_font(12.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         for b in &snap.branches {
             let current = *b == snap.branch && !snap.detached;
@@ -281,7 +287,7 @@ fn branch_picker(ui: &mut Ui, snap: &RepoSnapshot, bus: &mut CommandBus) {
             ui,
             "New branch from HEAD",
             theme::ui_font(12.0),
-            theme::TEXT_SECONDARY,
+            theme::text_secondary(),
         );
         let id = ui.make_persistent_id("new_branch_name");
         let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
@@ -311,7 +317,7 @@ fn log_panel(ui: &mut Ui, v: &VcsState, snap: &RepoSnapshot, bus: &mut CommandBu
                 ui,
                 "No commits yet.",
                 theme::ui_font(13.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         });
         return;
@@ -347,7 +353,7 @@ fn hint_row(ui: &mut Ui, text: &str) {
             egui::Label::new(
                 RichText::new(text)
                     .font(theme::ui_font(12.5))
-                    .color(theme::TEXT_SECONDARY),
+                    .color(theme::text_secondary()),
             )
             .wrap(),
         );
@@ -422,12 +428,12 @@ fn stash_panel(ui: &mut Ui, v: &VcsState, snap: &RepoSnapshot, bus: &mut Command
 fn stash_row(ui: &mut Ui, s: &StashEntry, bus: &mut CommandBus) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+        ui.painter().rect_filled(rect, 0.0, theme::hover());
     }
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::BG_BUTTON),
+        Stroke::new(1.0, theme::bg_button()),
     );
     // Name and buttons on the first line, the message across the second.
     let buttons_w = 170.0;
@@ -437,14 +443,14 @@ fn stash_row(ui: &mut Ui, s: &StashEntry, bus: &mut CommandBus) {
         Align2::LEFT_TOP,
         format!("stash@{{{}}} · {}", s.index, s.short),
         theme::mono(11.5),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     ui.painter().text(
         pos2(rect.left() + 10.0, rect.top() + 33.0),
         Align2::LEFT_TOP,
         widgets::elide(ui, &s.message, theme::ui_font(12.5), text_w),
         theme::ui_font(12.5),
-        theme::TEXT,
+        theme::text(),
     );
     let b = Rect::from_min_max(
         pos2(rect.right() - buttons_w, rect.top()),
@@ -545,12 +551,12 @@ fn remote_row(ui: &mut Ui, r: &RemoteInfo, idle: bool, bus: &mut CommandBus) {
     let h = if r.push_url.is_some() { 70.0 } else { 54.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+        ui.painter().rect_filled(rect, 0.0, theme::hover());
     }
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::BG_BUTTON),
+        Stroke::new(1.0, theme::bg_button()),
     );
     let buttons_w = 190.0;
     let text_w = rect.width() - 20.0;
@@ -564,14 +570,14 @@ fn remote_row(ui: &mut Ui, r: &RemoteInfo, idle: bool, bus: &mut CommandBus) {
             rect.width() - buttons_w - 20.0,
         ),
         theme::semibold(13.0),
-        theme::TEXT_EMPHASIS,
+        theme::text_emphasis(),
     );
     ui.painter().text(
         pos2(rect.left() + 10.0, rect.top() + 33.0),
         Align2::LEFT_TOP,
         widgets::elide(ui, &r.url, theme::mono(11.5), text_w),
         theme::mono(11.5),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     if let Some(p) = &r.push_url {
         ui.painter().text(
@@ -579,7 +585,7 @@ fn remote_row(ui: &mut Ui, r: &RemoteInfo, idle: bool, bus: &mut CommandBus) {
             Align2::LEFT_TOP,
             widgets::elide(ui, &format!("push: {p}"), theme::mono(11.5), text_w),
             theme::mono(11.5),
-            theme::TEXT_DIM,
+            theme::text_dim(),
         );
     }
     let b = Rect::from_min_max(
@@ -615,7 +621,7 @@ fn author_dot(author: &str) -> egui::Color32 {
     let h = author
         .bytes()
         .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
-    DOTS[h % DOTS.len()]
+    dots()[h % dots().len()]
 }
 
 fn commit_row(
@@ -629,26 +635,26 @@ fn commit_row(
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let p = ui.painter();
     if selected {
-        p.rect_filled(rect, 0.0, theme::SELECTION);
+        p.rect_filled(rect, 0.0, theme::selection());
     } else if resp.hovered() {
-        p.rect_filled(rect, 0.0, theme::HOVER);
+        p.rect_filled(rect, 0.0, theme::hover());
     }
     p.hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::BG_CARD),
+        Stroke::new(1.0, theme::bg_card()),
     );
     let cy = rect.center().y;
     p.circle_filled(pos2(rect.left() + 15.0, cy), 4.0, author_dot(&c.author));
     let mut x = rect.left() + 28.0;
     for r in &c.refs {
-        let g = p.layout_no_wrap(r.clone(), theme::ui_font(11.0), theme::TEXT_EMPHASIS);
+        let g = p.layout_no_wrap(r.clone(), theme::ui_font(11.0), theme::text_emphasis());
         let chip = Rect::from_min_size(pos2(x, cy - 9.0), vec2(g.size().x + 10.0, 18.0));
-        p.rect_filled(chip, 3.0, theme::BG_BUTTON);
+        p.rect_filled(chip, 3.0, theme::bg_button());
         p.galley(
             pos2(chip.left() + 5.0, cy - g.size().y / 2.0),
             g,
-            theme::TEXT_EMPHASIS,
+            theme::text_emphasis(),
         );
         x = chip.right() + 6.0;
     }
@@ -659,7 +665,7 @@ fn commit_row(
         Align2::RIGHT_CENTER,
         &when,
         theme::ui_font(13.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let author_right = right - 80.0;
     let a = p.text(
@@ -667,12 +673,12 @@ fn commit_row(
         Align2::RIGHT_CENTER,
         &c.author,
         theme::ui_font(13.0),
-        theme::TEXT_DIM,
+        theme::text_dim(),
     );
     let color = if selected {
-        theme::TEXT_EMPHASIS
+        theme::text_emphasis()
     } else {
-        theme::TEXT
+        theme::text()
     };
     let max = (a.left() - 12.0 - x).max(20.0);
     let summary = widgets::elide(ui, &c.summary, theme::ui_font(13.0), max);
@@ -691,9 +697,9 @@ fn commit_row(
 
 fn commit_details(ui: &mut Ui, c: &CommitInfo) {
     let r = ui.available_rect_before_wrap();
-    ui.painter().rect_filled(r, 0.0, theme::BG_CARD);
+    ui.painter().rect_filled(r, 0.0, theme::bg_card());
     ui.painter()
-        .hline(r.x_range(), r.top(), Stroke::new(1.0, theme::BORDER));
+        .hline(r.x_range(), r.top(), Stroke::new(1.0, theme::border()));
     let mut d = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(r.shrink2(vec2(12.0, 8.0)))
@@ -710,7 +716,7 @@ fn commit_details(ui: &mut Ui, c: &CommitInfo) {
             if c.parents == 1 { "" } else { "s" }
         ),
         theme::mono(12.0),
-        theme::TEXT_SECONDARY,
+        theme::text_secondary(),
     );
     ScrollArea::vertical()
         .id_salt("vcs_commit_msg")
@@ -719,7 +725,7 @@ fn commit_details(ui: &mut Ui, c: &CommitInfo) {
                 egui::Label::new(
                     RichText::new(&c.message)
                         .font(theme::mono(12.0))
-                        .color(theme::TEXT),
+                        .color(theme::text()),
                 )
                 .wrap()
                 .selectable(true),
@@ -748,7 +754,7 @@ fn commit_panel(
     ui.painter().hline(
         files_rect.x_range(),
         files_rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(1.0, theme::border()),
     );
     let mut fui = ui.new_child(
         egui::UiBuilder::new()
@@ -762,7 +768,7 @@ fn commit_panel(
                 ui,
                 "No local changes",
                 theme::ui_font(13.0),
-                theme::TEXT_SECONDARY,
+                theme::text_secondary(),
             );
         });
     } else {
@@ -816,10 +822,10 @@ fn commit_panel(
     let edit = egui::TextEdit::multiline(&mut msg)
         .id_salt("vcs_message")
         .font(theme::mono(12.0))
-        .text_color(theme::TEXT_EMPHASIS)
+        .text_color(theme::text_emphasis())
         .hint_text(
             RichText::new("Commit message: summary line, blank line, details")
-                .color(theme::TEXT_DIM),
+                .color(theme::text_dim()),
         )
         .margin(egui::Margin::symmetric(10, 6));
     let resp = ui.put(msg_rect, edit);
@@ -879,12 +885,12 @@ fn commit_panel(
             theme::ui_font(12.0),
             w,
         );
-        widgets::text(&mut b, text, theme::ui_font(12.0), theme::WARNING)
+        widgets::text(&mut b, text, theme::ui_font(12.0), theme::warning())
             .on_hover_text("git config --global user.name / user.email");
     } else if state.status.error && !state.status.activity.is_empty() {
         let w = b.available_width();
         let text = widgets::elide(&b, &state.status.activity, theme::ui_font(12.0), w);
-        widgets::text(&mut b, text, theme::ui_font(12.0), theme::ERROR);
+        widgets::text(&mut b, text, theme::ui_font(12.0), theme::error());
     }
     if ctrl_enter && ready {
         act(bus, VcsAction::Commit);
@@ -894,7 +900,7 @@ fn commit_panel(
 fn change_row(ui: &mut Ui, v: &VcsState, c: &daedalus_core::vcs::FileChange, bus: &mut CommandBus) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), FILE_H), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+        ui.painter().rect_filled(rect, 0.0, theme::hover());
     }
     // Tick box.
     let on = v.included.contains(&c.path);
@@ -907,13 +913,13 @@ fn change_row(ui: &mut Ui, v: &VcsState, c: &daedalus_core::vcs::FileChange, bus
             Align2::CENTER_CENTER,
             "✓",
             theme::ui_font(10.0),
-            theme::BG_EDITOR,
+            theme::bg_editor(),
         );
     } else {
         ui.painter().rect_stroke(
             bx,
             3.0,
-            Stroke::new(1.0, theme::TEXT_DIM),
+            Stroke::new(1.0, theme::text_dim()),
             egui::StrokeKind::Inside,
         );
     }
@@ -926,9 +932,9 @@ fn change_row(ui: &mut Ui, v: &VcsState, c: &daedalus_core::vcs::FileChange, bus
         change_color(c.kind),
     );
     let name_color = if c.kind == ChangeKind::Deleted {
-        theme::TEXT_DIM
+        theme::text_dim()
     } else {
-        theme::TEXT
+        theme::text()
     };
     ui.painter().text(
         pos2(rect.left() + 50.0, cy),
