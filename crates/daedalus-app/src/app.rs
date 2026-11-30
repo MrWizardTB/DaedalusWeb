@@ -23,6 +23,8 @@ pub struct DaedalusApp {
     keymap: Vec<(KeyboardShortcut, Command)>,
     shift_shift: ShiftShift,
     last_poll: Option<Instant>,
+    /// Memory reading in flight (`ps`/`tasklist` can take 100+ ms).
+    memory_rx: Option<Receiver<(u64, u64)>>,
     /// `DAEDALUS_WINDOW_SIZE=WxH`: force a window size after startup (layout
     /// checks at 1440×900 / 1280 px when the window manager auto-maximises).
     forced_size: Option<(egui::Vec2, u32)>,
@@ -49,6 +51,9 @@ pub struct DaedalusApp {
     /// SDK probing).
     jobs_tx: Sender<Command>,
     jobs_rx: Receiver<Command>,
+    /// Large files read and parsed in the background (`Command::LoadFile`).
+    loaded_tx: Sender<LoadedFile>,
+    loaded_rx: Receiver<LoadedFile>,
     /// Modification times of the folders the Project tree shows, checked
     /// every [`TREE_WATCH_EVERY`] to pick up files made outside the IDE.
     tree_watch: (Instant, Vec<(PathBuf, Option<std::time::SystemTime>)>),
@@ -63,6 +68,9 @@ pub struct DaedalusApp {
     /// Adapter to start once the build step succeeds.
     debug_pending: Option<(daedalus_core::dap::DebugLaunch, FileBreakpoints)>,
 }
+
+/// A background open: path, caret line, the tab or why it failed.
+type LoadedFile = (PathBuf, Option<usize>, std::io::Result<daedalus_core::state::EditorTab>);
 
 /// Breakpoints per file, as the adapter receives them.
 type FileBreakpoints = Vec<(PathBuf, Vec<daedalus_core::dap::SourceBreakpoint>)>;
@@ -107,12 +115,14 @@ impl DaedalusApp {
             None => {}
         }
         let (jobs_tx, jobs_rx) = std::sync::mpsc::channel();
+        let (loaded_tx, loaded_rx) = std::sync::mpsc::channel();
         Self {
             state,
             bus: CommandBus::new(),
             keymap: daedalus_ui::actions::keymap(),
             shift_shift: ShiftShift::default(),
             last_poll: None,
+            memory_rx: None,
             forced_size: forced_size_from_env().map(|s| (s, 0)),
             allow_close: false,
             config_path,
@@ -128,6 +138,8 @@ impl DaedalusApp {
             lsp: Default::default(),
             jobs_tx,
             jobs_rx,
+            loaded_tx,
+            loaded_rx,
             tree_watch: (Instant::now(), Vec::new()),
             vcs_inflight: false,
             vcs_again: None,
@@ -468,6 +480,11 @@ impl DaedalusApp {
     }
 
     fn poll_jobs(&mut self, ctx: &egui::Context) {
+        while let Ok((path, line, result)) = self.loaded_rx.try_recv() {
+            for effect in self.state.file_loaded(&path, line, result) {
+                self.effect(ctx, effect);
+            }
+        }
         while let Ok(cmd) = self.jobs_rx.try_recv() {
             if let Command::DebugPrepared(r) = &cmd {
                 let pending = self.debug_pending.take();
@@ -547,6 +564,17 @@ impl DaedalusApp {
     }
 
     fn poll_system(&mut self) {
+        if let Some(rx) = &self.memory_rx {
+            match rx.try_recv() {
+                Ok((used, total)) => {
+                    self.state.status.memory_used_mb = used;
+                    self.state.status.memory_total_mb = total;
+                    self.memory_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.memory_rx = None,
+            }
+        }
         if self
             .last_poll
             .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
@@ -554,9 +582,15 @@ impl DaedalusApp {
             return;
         }
         self.last_poll = Some(Instant::now());
-        let (used, total) = sysinfo::memory_mb();
-        self.state.status.memory_used_mb = used;
-        self.state.status.memory_total_mb = total;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("daedalus-memory".into())
+            .spawn(move || {
+                let _ = tx.send(sysinfo::memory_mb());
+            });
+        if spawned.is_ok() {
+            self.memory_rx = Some(rx);
+        }
     }
 
     fn process_commands(&mut self, ctx: &egui::Context) {
@@ -1045,6 +1079,24 @@ impl DaedalusApp {
                 self.processes.resize_terminal(id, cols, rows)
             }
             Command::CloseTerminal(id) => self.processes.close_terminal(id),
+            Command::LoadFile { path, line } => {
+                let tx = self.loaded_tx.clone();
+                let repaint = ctx.clone();
+                let job_path = path.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("daedalus-open".into())
+                    .spawn(move || {
+                        let tab = daedalus_core::state::EditorTab::open(&job_path);
+                        let _ = tx.send((job_path, line, tab));
+                        repaint.request_repaint();
+                    });
+                if let Err(e) = spawned {
+                    let err = std::io::Error::other(e.to_string());
+                    for effect in self.state.file_loaded(&path, line, Err(err)) {
+                        self.effect(ctx, effect);
+                    }
+                }
+            }
             other => {
                 // Every remaining command is handled by AppState::apply.
                 // Never drop one silently (a lost OpenFile once made files

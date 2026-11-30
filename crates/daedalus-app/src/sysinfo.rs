@@ -1,14 +1,23 @@
 //! Process memory for the status bar: Linux reads /proc; macOS asks `ps`
 //! and `sysctl`; Windows asks `tasklist` and PowerShell (the total once).
+//! Slow on macOS/Windows (it starts a process): call it off the UI thread.
 
 /// (resident MiB, total system MiB); zeros where unavailable.
 pub fn memory_mb() -> (u64, u64) {
     #[cfg(target_os = "linux")]
     {
-        let rss = std::fs::read_to_string("/proc/self/statm")
+        // `VmRSS` is in KiB; statm counts pages, whose size is not always 4 KiB.
+        let rss = std::fs::read_to_string("/proc/self/status")
             .ok()
-            .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
-            .map(|pages| pages * 4096 / (1024 * 1024))
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("VmRSS:"))?
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .map(|kb| kb / 1024)
             .unwrap_or(0);
         let total = std::fs::read_to_string("/proc/meminfo")
             .ok()

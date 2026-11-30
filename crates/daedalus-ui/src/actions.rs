@@ -133,6 +133,26 @@ fn for_edition(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
     out
 }
 
+/// File › New › Scratch File: the languages this edition runs; the first
+/// gets Ctrl+Shift+N.
+fn scratch_entries() -> Vec<MenuEntry> {
+    use daedalus_core::scratch::SCRATCH_LANGS;
+    let mut first = true;
+    SCRATCH_LANGS
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.runs_here())
+        .map(|(i, l)| {
+            let key = if std::mem::take(&mut first) {
+                ks(or(CTRL, SHIFT), Key::N)
+            } else {
+                None
+            };
+            act(l.label, Command::NewScratch(i), key)
+        })
+        .collect()
+}
+
 fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
     use WindowId::*;
     let sc = window_shortcut;
@@ -168,6 +188,7 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                             "Alt+Insert in Project",
                         ),
                         act("Directory…", Command::Files(FileAction::NewDirectory), None),
+                        MenuEntry::Submenu("Scratch File", scratch_entries()),
                     ],
                 ),
                 window("New Project…", NewProject, sc(NewProject)),
@@ -589,6 +610,12 @@ pub fn keymap() -> Vec<(KeyboardShortcut, Command)> {
             KeyboardShortcut::new(CTRL, key),
             Command::Bookmark(BookmarkAction::Jump(d)),
         ));
+    }
+    // F5 also runs the current file (the menu shows Ctrl+Shift+F10).
+    if let Some(f5) = ks(Modifiers::NONE, Key::F5)
+        && !out.iter().any(|(k, _)| *k == f5)
+    {
+        out.push((f5, Command::RunCurrentFile));
     }
     // Windows that only have a shortcut (no menu entry carrying it).
     let user = overrides();

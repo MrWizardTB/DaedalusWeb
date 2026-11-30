@@ -32,6 +32,8 @@ use crate::welcome::WelcomeState;
 
 /// Files larger than this are refused (the editor is not a hex viewer).
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Larger files are read and parsed off the UI thread (`Command::LoadFile`).
+pub const SYNC_OPEN_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug)]
 pub struct EditorTab {
@@ -630,6 +632,8 @@ pub struct AppState {
     pub structure: StructureUi,
     /// Effects queued by the command being applied.
     pub(crate) effects: Vec<Command>,
+    /// Files being opened in the background.
+    pub(crate) loading_files: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -796,6 +800,7 @@ impl AppState {
         self.debug = Default::default();
         self.index = ProjectIndex::default();
         self.indexing = false;
+        self.loading_files.clear();
         self.status.branch.clear();
         self.structure.model = None;
         self.dialog = None;
@@ -804,20 +809,76 @@ impl AppState {
     }
 
     pub fn open_file(&mut self, path: &Path) {
+        self.open_file_at(path, None);
+    }
+
+    /// Open `path` (or switch to its tab) and put the caret on zero-based
+    /// `line`. Files over [`SYNC_OPEN_BYTES`] load in the background.
+    pub(crate) fn open_file_at(&mut self, path: &Path, line: Option<usize>) {
         if let Some(i) = self
             .editors
             .iter()
             .position(|t| t.path.as_deref() == Some(path))
         {
             self.active_editor = Some(i);
+            self.caret_to_line(line);
             return;
         }
-        match EditorTab::open(path) {
+        if self.loading_files.iter().any(|p| p == path) {
+            return;
+        }
+        let large = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > SYNC_OPEN_BYTES);
+        if large {
+            self.loading_files.push(path.to_path_buf());
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.report(format!("Opening {name}…"), false);
+            self.effects.push(Command::LoadFile {
+                path: path.to_path_buf(),
+                line,
+            });
+            return;
+        }
+        self.finish_open(path, line, EditorTab::open(path));
+    }
+
+    /// A background open (`Command::LoadFile`) finished; returns the
+    /// effects to run, like [`AppState::apply`].
+    pub fn file_loaded(
+        &mut self,
+        path: &Path,
+        line: Option<usize>,
+        result: io::Result<EditorTab>,
+    ) -> Vec<Command> {
+        let before = self.loading_files.len();
+        self.loading_files.retain(|p| p != path);
+        // The project was closed while this file loaded: drop the tab.
+        if self.loading_files.len() == before {
+            return std::mem::take(&mut self.effects);
+        }
+        if result.is_ok() {
+            self.report("", false);
+        }
+        self.finish_open(path, line, result);
+        self.request_servers_for_tabs();
+        std::mem::take(&mut self.effects)
+    }
+
+    fn finish_open(&mut self, path: &Path, line: Option<usize>, result: io::Result<EditorTab>) {
+        match result {
             Ok(tab) => {
                 self.open_tab(tab);
                 self.selected_node = self.tree.reveal(path).or(self.selected_node);
+                self.caret_to_line(line);
             }
             Err(e) => self.report(format!("Cannot open {}: {e}", path.display()), true),
+        }
+    }
+
+    fn caret_to_line(&mut self, line: Option<usize>) {
+        if let (Some(line), Some(tab)) = (line, self.active_tab_mut()) {
+            let idx = tab.buffer.char_idx(LineCol { line, col: 0 });
+            tab.buffer.set_cursor(idx, false);
+            tab.buffer.move_line_start(false);
         }
     }
 
@@ -1040,16 +1101,7 @@ impl AppState {
                 }
             }
             Command::OpenFile(path) => self.open_file(&path),
-            Command::OpenFileAt { path, line } => {
-                self.open_file(&path);
-                if let Some(tab) = self.active_tab_mut()
-                    && tab.path.as_deref() == Some(path.as_path())
-                {
-                    let idx = tab.buffer.char_idx(LineCol { line, col: 0 });
-                    tab.buffer.set_cursor(idx, false);
-                    tab.buffer.move_line_start(false);
-                }
-            }
+            Command::OpenFileAt { path, line } => self.open_file_at(&path, Some(line)),
             Command::ShowSettingsPage(page) => {
                 self.show_window(WindowId::Settings);
                 self.settings.page = page;
@@ -1277,6 +1329,7 @@ impl AppState {
             Command::Vcs(a) => self.vcs_action(a),
             Command::Insight(a) => self.insight_action(a),
             Command::Bookmark(a) => self.bookmark_action(a),
+            Command::NewScratch(i) => self.new_scratch(i),
             Command::Db(a) => self.db_action(a),
             Command::Gradle(a) => self.gradle_action(a),
             Command::Profiler(a) => self.profiler_action(a),
@@ -1609,6 +1662,7 @@ impl AppState {
             | Command::LspInsight { .. }
             | Command::WriteFileEdits(_)
             | Command::VcsCommit { .. }
+            | Command::LoadFile { .. }
             | Command::RunGit(_) => return Some(cmd),
         }
         None
@@ -2750,6 +2804,37 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_files_open_in_the_background_and_land_on_the_line() {
+        let dir = std::env::temp_dir().join(format!("daedalus-bigopen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.txt");
+        let line = "x".repeat(99) + "\n";
+        std::fs::write(&path, line.repeat((SYNC_OPEN_BYTES as usize / 100) + 10)).unwrap();
+        let mut s = AppState::default();
+        let open = Command::OpenFileAt {
+            path: path.clone(),
+            line: 7,
+        };
+        let effects = s.apply(open.clone());
+        let load = Command::LoadFile {
+            path: path.clone(),
+            line: Some(7),
+        };
+        assert!(effects.contains(&load), "{effects:?}");
+        assert!(s.editors.is_empty());
+        // A second request while loading does not start a second read.
+        assert!(!s.apply(open).contains(&load));
+        s.file_loaded(&path, Some(7), EditorTab::open(&path));
+        assert_eq!(s.editors.len(), 1);
+        let tab = s.active_tab_mut().unwrap();
+        assert_eq!(tab.buffer.cursor_line_col().line, 7);
+        // A load that lands after its project closed is dropped.
+        s.file_loaded(&path, None, EditorTab::open(&path));
+        assert_eq!(s.editors.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     #[cfg_attr(edition_build, ignore = "tests the all-languages build")]

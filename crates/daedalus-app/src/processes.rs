@@ -118,9 +118,7 @@ impl Processes {
         };
         run.stopped = true;
         if let Ok(mut child) = run.child.lock() {
-            #[cfg(unix)]
-            signal_group(child.id());
-            let _ = child.kill();
+            kill_tree(&mut child);
         }
     }
 
@@ -312,16 +310,49 @@ impl Processes {
     }
 }
 
+/// Closing the window without unsaved changes skips `ForceQuit`; dropping
+/// the app still ends the running program and the terminal shells.
+impl Drop for Processes {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Kill `child` and what it started: the process group on Unix (the child
+/// leads its own, see `start_run`), the process tree on Windows.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    signal_group(child.id());
+    #[cfg(windows)]
+    {
+        // Before `kill`: taskkill finds the tree through the live parent.
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = daedalus_core::lsp::tool_command("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+}
+
 /// Run `launch` to completion and return its combined output; Err when it
 /// cannot start, fails, or outlives `timeout` (then it is killed).
 pub fn capture(launch: &Launch, timeout: Duration) -> Result<String, String> {
-    let mut child = daedalus_core::lsp::tool_command(&launch.program)
-        .args(&launch.args)
+    let mut cmd = daedalus_core::lsp::tool_command(&launch.program);
+    cmd.args(&launch.args)
         .current_dir(&launch.cwd)
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Own group, so a timeout also ends what the tool started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("Cannot start {}: {e}", launch.program))?;
     let mut out = child.stdout.take().ok_or("no stdout")?;
@@ -342,7 +373,7 @@ pub fn capture(launch: &Launch, timeout: Duration) -> Result<String, String> {
             break Some(st);
         }
         if Instant::now() > deadline {
-            let _ = child.kill();
+            kill_tree(&mut child);
             let _ = child.wait();
             break None;
         }
@@ -366,13 +397,28 @@ pub fn capture(launch: &Launch, timeout: Duration) -> Result<String, String> {
     }
 }
 
-/// Process group of `pid` (field 5 of `/proc/<pid>/stat`), if readable.
+/// Process group of `pid` ("self" for this process): field 5 of
+/// `/proc/<pid>/stat` on Linux, `ps -o pgid=` where there is no /proc
+/// (macOS, the BSDs).
 #[cfg(unix)]
 fn process_group_of(pid: &str) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The command name may contain spaces; fields resume after the last ')'.
-    let rest = &stat[stat.rfind(')')? + 1..];
-    rest.split_whitespace().nth(2)?.parse().ok()
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // The command name may contain spaces; fields resume after the last ')'.
+        let rest = stat.get(stat.rfind(')')? + 1..)?;
+        return rest.split_whitespace().nth(2)?.parse().ok();
+    }
+    let pid = if pid == "self" {
+        std::process::id().to_string()
+    } else {
+        pid.to_owned()
+    };
+    let out = daedalus_core::lsp::tool_command("ps")
+        .args(["-o", "pgid=", "-p", &pid])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 /// Arguments for `kill` that signal process group `pgid`, or `None` when that

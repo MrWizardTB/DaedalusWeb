@@ -24,6 +24,7 @@ pub mod insight_state;
 pub mod maven;
 pub mod plugins;
 pub mod profiler;
+pub mod scratch;
 pub mod search;
 pub mod state;
 

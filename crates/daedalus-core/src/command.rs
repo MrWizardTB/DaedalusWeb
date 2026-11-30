@@ -609,6 +609,12 @@ pub enum Command {
         path: PathBuf,
         line: usize,
     },
+    /// Effect: read and parse a large file off the UI thread, then hand the
+    /// tab to [`crate::AppState::file_loaded`].
+    LoadFile {
+        path: PathBuf,
+        line: Option<usize>,
+    },
     Save,
     SaveAll,
     CloseProject,
@@ -658,6 +664,9 @@ pub enum Command {
     /// Show a folder in the system file manager (effect for the app layer).
     OpenExternally(PathBuf),
     Bookmark(BookmarkAction),
+    /// New scratch file in `scratch::SCRATCH_LANGS[i]` (Ctrl+Shift+N: the
+    /// edition's first), opened and ready for F5.
+    NewScratch(usize),
     StructureView(StructureViewAction),
     Db(DbAction),
     Gradle(GradleAction),

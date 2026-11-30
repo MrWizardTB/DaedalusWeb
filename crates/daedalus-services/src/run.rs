@@ -666,6 +666,8 @@ fn runner_for(ext: &str) -> Option<Runner> {
         ),
         "pas" | "pp" => Build("fpc", r#"fpc -v0 -o"$2" "$1" >/dev/null && "$2""#),
         "odin" => Build("odin", r#"odin run "$1" -file -out:"$2""#),
+        // SQL scratchpads: an in-memory SQLite database.
+        "sql" => Build("sqlite3", r#"sqlite3 -header -column :memory: < "$1""#),
         _ => return None,
     })
 }
