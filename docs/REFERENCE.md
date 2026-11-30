@@ -142,7 +142,8 @@ files).
 **Daedalus Basic, built in.** Every language of the edition is served by
 the bundled `daedalus-ls` (next to the IDE as `daedalus-<edition>-ls`):
 outline, folding, completion, go to definition, hover, find references,
-rename across the project, syntax errors from the tree-sitter parser and
+rename across the project, parameter info, highlights of every use of a
+name, Go to Symbol across the project, syntax errors from the tree-sitter parser and
 TODO/FIXME hints. It needs nothing installed and downloads nothing.
 
 **Your own servers.** A server you installed yourself (rust-analyzer,
@@ -182,6 +183,14 @@ with reasons, in both `deny.toml` and `.cargo/audit.toml`.
   it selected.
 * Ctrl+P parameter info, mouse hover for documentation, Ctrl+B or
   Ctrl+click to go to the declaration.
+* Alt+F7 (Code › Find Usages) lists every use of the name at the caret
+  in the Usages window, grouped by file; click a line to open it.
+* Shift+F6 in the editor (Code › Rename Symbol…) renames the name at the
+  caret across the project. Open files are changed in place (one undo
+  step each); other files are rewritten on disk. A file that changed
+  since the server read it is left alone and reported.
+* With the caret on a name, its other uses in the file are highlighted.
+  Typing clears them until the caret moves again.
 * Without a server: keywords, the project's symbol index and words in
   the file.
 * Ctrl+/ comments the selected lines with the language's line comment

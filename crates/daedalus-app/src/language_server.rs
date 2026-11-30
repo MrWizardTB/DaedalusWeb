@@ -268,10 +268,9 @@ impl LanguageServer {
         kind: lsp::InsightKind,
         seq: u64,
         path: &std::path::Path,
-        line: usize,
-        col: usize,
-        line_text: &str,
+        (line, col, line_text): (usize, usize, &str),
         trigger: Option<char>,
+        new_name: Option<&str>,
     ) -> bool {
         if self.client.state != ServerState::Ready {
             return false;
@@ -298,9 +297,14 @@ impl LanguageServer {
             }
         }
         let unit_col = lsp::unit_col(line_text, col, self.client.unit);
-        let msg = self
-            .client
-            .insight_request(kind, seq, path, line, unit_col, trigger);
+        let msg = match (kind, new_name) {
+            (lsp::InsightKind::Rename, Some(name)) => {
+                self.client.rename_request(seq, path, line, unit_col, name)
+            }
+            _ => self
+                .client
+                .insight_request(kind, seq, path, line, unit_col, trigger),
+        };
         self.send(&msg);
         true
     }
@@ -408,7 +412,15 @@ mod tests {
 
         let ask = |server: &mut LanguageServer, kind, seq, line, col: usize| {
             let line_text = src.lines().nth(line).unwrap().to_owned();
-            server.insight(&state, kind, seq, &main, line, col, &line_text, None)
+            server.insight(
+                &state,
+                kind,
+                seq,
+                &main,
+                (line, col, &line_text),
+                None,
+                None,
+            )
         };
         let deadline = Instant::now() + Duration::from_secs(180);
         let (mut labels, mut hover, mut def) = (Vec::<String>::new(), String::new(), None);
@@ -426,7 +438,7 @@ mod tests {
                         }
                         lsp::InsightResult::Hover(t) => hover = t,
                         lsp::InsightResult::Definition(l) => def = l.into_iter().next(),
-                        lsp::InsightResult::Signature(_) => {}
+                        _ => {}
                     }
                 }
             }
@@ -520,10 +532,9 @@ mod tests {
                         lsp::InsightKind::Completion,
                         tick + 1,
                         &path,
-                        line,
-                        col,
-                        &line_text,
+                        (line, col, &line_text),
                         trigger,
+                        None,
                     );
                 }
                 tick += 1;

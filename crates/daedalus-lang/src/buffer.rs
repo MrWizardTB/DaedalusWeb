@@ -579,6 +579,31 @@ impl TextBuffer {
         });
     }
 
+    /// Replace non-overlapping char ranges (Rename Symbol) as one undo
+    /// step. The caret keeps its place relative to the text around it.
+    pub fn replace_ranges(&mut self, mut edits: Vec<(Range<usize>, String)>) {
+        if edits.is_empty() {
+            return;
+        }
+        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        let mut caret = self.cursor;
+        self.transact(EditKind::Other, |b| {
+            for (r, text) in &edits {
+                let len = b.len_chars();
+                let r = r.start.min(len)..r.end.min(len).max(r.start.min(len));
+                let new_len = text.chars().count();
+                b.remove(r.clone());
+                b.insert(r.start, text);
+                if r.end <= caret {
+                    caret = caret - (r.end - r.start) + new_len;
+                } else if r.start < caret {
+                    caret = r.start + (caret - r.start).min(new_len);
+                }
+            }
+            b.place_cursor(caret.min(b.len_chars()), false);
+        });
+    }
+
     /// Save-time cleanup as one undo step: strip trailing spaces and tabs
     /// (not on the caret's line, so typing there is undisturbed) and end the
     /// text with a line break. Returns whether anything changed.
@@ -1192,6 +1217,23 @@ mod tests {
         assert!(!b.tidy_for_save(true, true));
         assert!(b.undo());
         assert_eq!(b.rope().to_string(), "a  \nb\t\nc ");
+    }
+    #[test]
+    fn replace_ranges_is_one_undo_step_and_keeps_the_caret() {
+        let mut b = TextBuffer::from_text("maze(maze, amaze)\nmaze");
+        b.set_cursor(7, false); // inside the second `maze`
+        b.replace_ranges(vec![
+            (0..4, "labyrinth".into()),
+            (5..9, "labyrinth".into()),
+            (18..22, "labyrinth".into()),
+        ]);
+        assert_eq!(
+            b.rope().to_string(),
+            "labyrinth(labyrinth, amaze)\nlabyrinth"
+        );
+        assert_eq!(b.cursor(), 12);
+        assert!(b.undo());
+        assert_eq!(b.rope().to_string(), "maze(maze, amaze)\nmaze");
     }
 }
 

@@ -760,6 +760,7 @@ impl DaedalusApp {
                 col,
                 line_text,
                 trigger,
+                new_name,
             } => {
                 let sent = self.lsp.get_mut(&language).is_some_and(|server| {
                     server.insight(
@@ -767,29 +768,33 @@ impl DaedalusApp {
                         kind,
                         seq,
                         &path,
-                        line,
-                        col,
-                        &line_text,
+                        (line, col, &line_text),
                         trigger,
+                        new_name.as_deref(),
                     )
                 });
                 if !sent {
                     // No ready server: answer "nothing" so the editor stops waiting.
-                    let result = match kind {
-                        daedalus_core::lsp::InsightKind::Completion => {
-                            daedalus_core::lsp::InsightResult::Completion(Vec::new())
-                        }
-                        daedalus_core::lsp::InsightKind::Hover => {
-                            daedalus_core::lsp::InsightResult::Hover(String::new())
-                        }
-                        daedalus_core::lsp::InsightKind::Definition => {
-                            daedalus_core::lsp::InsightResult::Definition(Vec::new())
-                        }
-                        daedalus_core::lsp::InsightKind::Signature => {
-                            daedalus_core::lsp::InsightResult::Signature(None)
-                        }
-                    };
+                    let result = daedalus_core::lsp::InsightResult::empty(kind);
                     self.bus.push(Command::InsightResult { seq, result });
+                }
+            }
+            Command::WriteFileEdits(files) => {
+                let mut failed = Vec::new();
+                for f in &files {
+                    if let Err(e) = crate::file_edits::apply(f) {
+                        failed.push(format!("{}: {e}", f.path.display()));
+                    }
+                }
+                if let Some(first) = failed.first() {
+                    let more = failed.len() - 1;
+                    let tail = if more > 0 {
+                        format!(" (and {more} more)")
+                    } else {
+                        String::new()
+                    };
+                    self.state
+                        .report(format!("Rename could not change {first}{tail}"), true);
                 }
             }
             Command::VcsRefresh(root) => {

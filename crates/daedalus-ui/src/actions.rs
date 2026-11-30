@@ -86,7 +86,7 @@ pub fn window_shortcut(w: WindowId) -> Option<KeyboardShortcut> {
         Plugins => ks(or(or(CTRL, ALT), SHIFT), Key::P),
         Diff => ks(CTRL, Key::D),
         NewProject => ks(or(CTRL, ALT), Key::N),
-        Welcome => None,
+        Welcome | Usages => None,
         SearchEverywhere => ks(or(CTRL, SHIFT), Key::A),
     }
 }
@@ -132,6 +132,7 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
         window("Run", Run, sc(Run)),
         window("Terminal", Terminal, sc(Terminal)),
         window("Problems", Problems, sc(Problems)),
+        window("Usages", Usages, sc(Usages)),
         window("Debug", Debugger, sc(Debugger)),
         window("Git", VersionControl, sc(VersionControl)),
         window("Profiler", Profiler, sc(Profiler)),
@@ -279,6 +280,16 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                     "Go to Declaration",
                     Command::Insight(InsightAction::GotoDefinition(None)),
                     "Ctrl+B · Ctrl+Click",
+                ),
+                act(
+                    "Find Usages",
+                    Command::Insight(InsightAction::FindUsages),
+                    ks(ALT, Key::F7),
+                ),
+                hinted(
+                    "Rename Symbol…",
+                    Command::Insight(InsightAction::RenameSymbol),
+                    "Shift+F6 in the editor",
                 ),
                 MenuEntry::Separator,
                 act(

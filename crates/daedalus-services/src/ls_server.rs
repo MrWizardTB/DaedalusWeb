@@ -90,6 +90,9 @@ impl Server {
             "textDocument/references" => Ok(self.references(&params)),
             "textDocument/prepareRename" => Ok(self.prepare_rename(&params)),
             "textDocument/rename" => self.rename(&params),
+            "textDocument/signatureHelp" => Ok(self.signature_help(&params)),
+            "textDocument/documentHighlight" => Ok(self.highlights(&params)),
+            "workspace/symbol" => Ok(self.workspace_symbols(&params)),
             _ if method.starts_with("$/") || method.is_empty() => return Vec::new(),
             _ => Err((-32601, format!("{method} is not supported"))),
         };
@@ -396,6 +399,140 @@ impl Server {
         Ok(json!({"changes": changes}))
     }
 
+    /// Parameter info: the declaration of the function whose call the
+    /// caret is in, with the argument the caret is in marked.
+    fn signature_help(&mut self, params: &Value) -> Value {
+        let Some(doc) = self.doc(params) else {
+            return Value::Null;
+        };
+        let pos = |k: &str| {
+            params
+                .pointer(&format!("/position/{k}"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        };
+        let Some((name, mut active, method)) =
+            ls_nav::call_at(&doc.text, pos("line"), pos("character"))
+        else {
+            return Value::Null;
+        };
+        let language = doc.language;
+        if intellisense::keywords(language).contains(&name.as_str()) {
+            return Value::Null;
+        }
+        let here = Self::uri_of(params);
+        let mut found: Vec<(bool, String)> = Vec::new();
+        for (uri, _, _, decls) in self.sources(language.server_family()) {
+            for d in decls {
+                if d.name == name && d.kind == MemberKind::Function && d.detail.contains('(') {
+                    found.push((uri != here, d.detail));
+                }
+            }
+        }
+        found.sort();
+        let Some((_, label)) = found.into_iter().next() else {
+            return Value::Null;
+        };
+        let mut ranges = ls_nav::param_ranges(&label);
+        // `x.walk(a)` passes `self` / `this` implicitly.
+        let first = ranges.first().map(|&(s, e)| {
+            let units: Vec<u16> = label.encode_utf16().collect();
+            String::from_utf16_lossy(&units[s..e])
+        });
+        if method
+            && first.as_deref().is_some_and(|p| {
+                let p = p.trim_start_matches('&').trim_start_matches("mut ");
+                p == "self" || p == "cls" || p.starts_with("self:") || p.starts_with("self ")
+            })
+        {
+            ranges.remove(0);
+        }
+        if ranges.is_empty() {
+            active = 0;
+        }
+        let parameters: Vec<Value> = ranges
+            .iter()
+            .map(|&(s, e)| json!({"label": [s, e]}))
+            .collect();
+        json!({
+            "signatures": [{"label": label, "parameters": parameters}],
+            "activeSignature": 0,
+            "activeParameter": active.min(ranges.len().saturating_sub(1)),
+        })
+    }
+
+    /// Every use of the name under the caret in this document.
+    fn highlights(&self, params: &Value) -> Value {
+        let Some((doc, word, ..)) = self.word(params) else {
+            return json!([]);
+        };
+        if intellisense::keywords(doc.language).contains(&word.as_str()) {
+            return json!([]);
+        }
+        Value::Array(
+            ls_nav::occurrences(&doc.text, &word, 2000)
+                .into_iter()
+                .map(|(l, s, e)| {
+                    json!({
+                        "range": {"start": {"line": l, "character": s}, "end": {"line": l, "character": e}},
+                        "kind": 1,
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// Declarations in the project whose name contains the query's
+    /// letters in order (ignoring case), for the open documents' languages.
+    fn workspace_symbols(&mut self, params: &Value) -> Value {
+        let query: Vec<char> = params
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let mut families: Vec<Language> = self
+            .docs
+            .values()
+            .map(|d| d.language.server_family())
+            .collect();
+        families.sort_by_key(|l| l.display_name());
+        families.dedup();
+        let matches = |name: &str| {
+            let mut q = query.iter().peekable();
+            for c in name.chars().flat_map(char::to_lowercase) {
+                if q.peek() == Some(&&c) {
+                    q.next();
+                }
+            }
+            q.peek().is_none()
+        };
+        let mut out = Vec::new();
+        'all: for family in families {
+            for (uri, _, _, decls) in self.sources(family) {
+                for d in decls.into_iter().filter(|d| matches(&d.name)) {
+                    let kind = match d.kind {
+                        MemberKind::Class => 5,
+                        MemberKind::Function => 12,
+                        MemberKind::Field => 8,
+                    };
+                    let end = d.col + ls_nav::utf16_len(&d.name);
+                    out.push(json!({
+                        "name": d.name,
+                        "kind": kind,
+                        "location": location(&uri, d.line, d.col, end),
+                    }));
+                    if out.len() >= 500 {
+                        break 'all;
+                    }
+                }
+            }
+        }
+        Value::Array(out)
+    }
+
     fn completion(&self, params: &Value) -> Value {
         let Some(doc) = self.doc(params) else {
             return json!([]);
@@ -441,6 +578,9 @@ fn initialize_result() -> Value {
             "hoverProvider": true,
             "referencesProvider": true,
             "renameProvider": {"prepareProvider": true},
+            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+            "documentHighlightProvider": true,
+            "workspaceSymbolProvider": true,
         },
         "serverInfo": {"name": NAME, "version": env!("CARGO_PKG_VERSION")},
     })
@@ -841,6 +981,31 @@ mod tests {
         // Not a name, or a keyword: refused.
         params["newName"] = json!("not valid");
         assert!(s.handle(&req(6, "textDocument/rename", params.clone()))[0]["error"].is_object());
+
+        // Every use in this file is highlighted.
+        let hl = &s.handle(&req(7, "textDocument/documentHighlight", pos.clone()))[0]["result"];
+        let in_b = b_text.matches("carve").count();
+        assert_eq!(hl.as_array().map(Vec::len), Some(in_b), "{hl}");
+        // Go to Symbol finds the declaration in the other file by its letters.
+        let sym = &s.handle(&req(8, "workspace/symbol", json!({"query": "CRV"})))[0]["result"];
+        assert!(
+            sym.as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["name"] == "carve" && x["location"]["uri"] == json!(a_uri)),
+            "{sym}"
+        );
+        // Parameter info inside the call's parentheses.
+        let call = l.rfind("carve(").unwrap() + "carve(".len();
+        let at =
+            json!({"textDocument": {"uri": b_uri}, "position": {"line": line, "character": call}});
+        let sig = &s.handle(&req(9, "textDocument/signatureHelp", at))[0]["result"];
+        assert!(
+            sig["signatures"][0]["label"]
+                .as_str()
+                .is_some_and(|l| l.contains("carve(")),
+            "{sig}"
+        );
 
         // A syntax error is reported on open.
         let out = s.handle(&note(

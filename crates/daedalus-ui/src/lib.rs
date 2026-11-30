@@ -37,5 +37,6 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, bus: &mut CommandBus) {
     }
     windows::clone::show(&ctx, state, bus);
     windows::file_prompt::show(&ctx, state, bus);
+    windows::usages::rename_dialog(&ctx, state, bus);
     windows::confirm::show(&ctx, state, bus);
 }

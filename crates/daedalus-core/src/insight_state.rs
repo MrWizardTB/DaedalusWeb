@@ -9,6 +9,90 @@ use crate::intellisense::{self, CompletionState, HoverState, ItemKind, Signature
 use crate::lsp::{self, InsightKind, InsightResult};
 use crate::state::{AppState, ServerPhase};
 
+/// Find Usages results for the Usages window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UsagesState {
+    /// The name searched for.
+    pub name: String,
+    pub waiting: Option<u64>,
+    pub items: Vec<UsageItem>,
+    pub selected: Option<usize>,
+}
+
+impl UsagesState {
+    /// Number of distinct files the usages are in.
+    pub fn file_count(&self) -> usize {
+        let mut n = 0;
+        let mut last: Option<&std::path::Path> = None;
+        for i in &self.items {
+            if last != Some(i.path.as_path()) {
+                n += 1;
+                last = Some(&i.path);
+            }
+        }
+        n
+    }
+}
+
+/// One usage: where it is and its line, with the use marked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageItem {
+    pub path: std::path::PathBuf,
+    pub line: usize,
+    /// Start column in the server's `unit` (for jumping).
+    pub col: usize,
+    pub unit: lsp::ColumnUnit,
+    /// The line's text and the use inside it, in chars.
+    pub preview: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The Rename Symbol dialog.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenameState {
+    pub old: String,
+    pub value: String,
+    pub path: std::path::PathBuf,
+    /// Char index of the name's start in that tab.
+    pub at: usize,
+    pub waiting: Option<u64>,
+    /// Why the last attempt was refused.
+    pub error: Option<String>,
+}
+
+impl RenameState {
+    /// Why the typed name cannot be used yet (`None` when it can).
+    pub fn problem(&self) -> Option<&'static str> {
+        let v = self.value.trim();
+        if v.chars().any(char::is_whitespace) {
+            Some("A name cannot contain spaces")
+        } else if v.chars().any(|c| "()[]{};,\"'`".contains(c)) {
+            Some("A name cannot contain brackets, quotes or separators")
+        } else {
+            None
+        }
+    }
+
+    pub fn can_confirm(&self) -> bool {
+        let v = self.value.trim();
+        self.waiting.is_none() && !v.is_empty() && v != self.old && self.problem().is_none()
+    }
+}
+
+/// The uses of the name under the caret in the active tab.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HighlightState {
+    pub path: std::path::PathBuf,
+    /// Buffer version the ranges belong to.
+    pub version: u64,
+    /// Char index where the name under the caret starts.
+    pub word_start: usize,
+    pub waiting: Option<u64>,
+    /// Char ranges to highlight.
+    pub ranges: Vec<std::ops::Range<usize>>,
+}
+
 /// Characters after which members are completed right away.
 fn member_trigger(before: &str) -> bool {
     before.ends_with('.') || before.ends_with("::") || before.ends_with("->")
@@ -43,6 +127,16 @@ impl AppState {
         at: Option<usize>,
         trigger: Option<char>,
     ) -> Option<u64> {
+        self.request_insight_full(kind, at, trigger, None)
+    }
+
+    fn request_insight_full(
+        &mut self,
+        kind: InsightKind,
+        at: Option<usize>,
+        trigger: Option<char>,
+        new_name: Option<String>,
+    ) -> Option<u64> {
         let lang = self.server_ready()?;
         let tab = self.active_tab()?;
         let path = tab.path.clone()?;
@@ -59,6 +153,7 @@ impl AppState {
             col,
             line_text,
             trigger,
+            new_name,
         });
         Some(seq)
     }
@@ -239,6 +334,198 @@ impl AppState {
             }
         }
         self.hover = None;
+        self.refresh_highlights();
+    }
+
+    /// Ask for the uses of the name under the caret when the caret comes
+    /// to a different name. Typing clears them until the caret moves.
+    fn refresh_highlights(&mut self) {
+        let Some(tab) = self.active_tab() else {
+            self.highlights = None;
+            return;
+        };
+        let (path, version, caret) = (tab.path.clone(), tab.buffer.version(), tab.buffer.cursor());
+        let Some(path) = path else {
+            self.highlights = None;
+            return;
+        };
+        let word = self
+            .word_at(caret)
+            .or_else(|| caret.checked_sub(1).and_then(|c| self.word_at(c)));
+        let Some((start, ..)) = word else {
+            self.highlights = None;
+            return;
+        };
+        if let Some(h) = &self.highlights
+            && h.path == path
+            && h.word_start == start
+            && h.version == version
+        {
+            return;
+        }
+        // The text changed under the old ranges: wait for the next move.
+        let typed = self
+            .highlights
+            .as_ref()
+            .is_some_and(|h| h.path == path && h.version != version);
+        if typed || self.server_ready().is_none() {
+            self.highlights = None;
+            return;
+        }
+        let waiting = self.request_insight(InsightKind::Highlight, Some(start));
+        self.highlights = waiting.map(|seq| HighlightState {
+            path,
+            version,
+            word_start: start,
+            waiting: Some(seq),
+            ranges: Vec::new(),
+        });
+    }
+
+    /// Alt+F7: list every use of the name at the caret.
+    fn find_usages(&mut self) {
+        let Some(idx) = self.active_tab().map(|t| t.buffer.cursor()) else {
+            return;
+        };
+        let word = self
+            .word_at(idx)
+            .or_else(|| idx.checked_sub(1).and_then(|c| self.word_at(c)));
+        let Some((start, _, name)) = word else {
+            self.report("Place the caret on a name to find its usages", true);
+            return;
+        };
+        let Some(seq) = self.request_insight(InsightKind::References, Some(start)) else {
+            self.report("Find Usages needs a language server for this file", true);
+            return;
+        };
+        self.usages = Some(UsagesState {
+            name,
+            waiting: Some(seq),
+            ..Default::default()
+        });
+        self.show_window(crate::command::WindowId::Usages);
+    }
+
+    fn open_usage(&mut self, i: usize) {
+        let Some(u) = self.usages.as_mut() else {
+            return;
+        };
+        let Some(item) = u.items.get(i).cloned() else {
+            return;
+        };
+        u.selected = Some(i);
+        self.jump_to(item.path, item.line, item.col, item.unit);
+    }
+
+    /// Shift+F6 in the editor: open the Rename Symbol dialog.
+    fn rename_symbol(&mut self) {
+        let Some(tab) = self.active_tab() else { return };
+        let (path, idx) = (tab.path.clone(), tab.buffer.cursor());
+        let word = self
+            .word_at(idx)
+            .or_else(|| idx.checked_sub(1).and_then(|c| self.word_at(c)));
+        let (Some(path), Some((start, _, old))) = (path, word) else {
+            self.report("Place the caret on a name to rename it", true);
+            return;
+        };
+        if self.server_ready().is_none() {
+            self.report("Rename Symbol needs a language server for this file", true);
+            return;
+        }
+        self.completion = None;
+        self.signature = None;
+        self.rename = Some(RenameState {
+            value: old.clone(),
+            old,
+            path,
+            at: start,
+            ..Default::default()
+        });
+    }
+
+    pub(crate) fn rename_input(&mut self, v: String) {
+        if let Some(r) = &mut self.rename {
+            r.value = v;
+            r.error = None;
+        }
+    }
+
+    fn confirm_rename(&mut self) {
+        let Some(r) = self.rename.clone() else { return };
+        if !r.can_confirm() {
+            return;
+        }
+        if self.active_tab().and_then(|t| t.path.as_ref()) != Some(&r.path) {
+            self.rename = None;
+            return;
+        }
+        let name = r.value.trim().to_owned();
+        let seq = self.request_insight_full(InsightKind::Rename, Some(r.at), None, Some(name));
+        if let Some(r) = &mut self.rename {
+            match seq {
+                Some(seq) => {
+                    r.waiting = Some(seq);
+                    r.error = None;
+                }
+                None => r.error = Some("The language server stopped".into()),
+            }
+        }
+    }
+
+    /// Apply a rename: open tabs are edited in place (one undo step each),
+    /// other files are written by the app layer.
+    fn apply_rename(&mut self, files: Vec<lsp::FileEdit>) {
+        let Some(r) = self.rename.take() else { return };
+        let new_name = r.value.trim().to_owned();
+        let (mut places, file_count) = (0, files.len());
+        let mut on_disk = Vec::new();
+        for f in files {
+            places += f.edits.len();
+            let Some(tab) = self
+                .editors
+                .iter_mut()
+                .find(|t| t.path.as_deref() == Some(f.path.as_path()))
+            else {
+                on_disk.push(f);
+                continue;
+            };
+            let b = &mut tab.buffer;
+            let lines = b.len_lines();
+            let idx =
+                |b: &crate::buffer::TextBuffer, line: usize, col: usize, unit: lsp::ColumnUnit| {
+                    let line = line.min(lines.saturating_sub(1));
+                    let text = b.line_content(line).to_string();
+                    b.char_idx(LineCol {
+                        line,
+                        col: lsp::char_col(&text, col, unit),
+                    })
+                };
+            let edits = f
+                .edits
+                .into_iter()
+                .map(|(s, text)| {
+                    let a = idx(b, s.line, s.col, s.unit);
+                    let z = idx(b, s.end_line, s.end_col, s.unit);
+                    (a..z.max(a), text)
+                })
+                .collect();
+            b.replace_ranges(edits);
+            tab.sync_syntax();
+        }
+        self.highlights = None;
+        if !on_disk.is_empty() {
+            self.effects.push(Command::WriteFileEdits(on_disk));
+        }
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        self.report(
+            format!(
+                "Renamed {} to {new_name}: {places} place{} in {file_count} file{}",
+                r.old,
+                s(places),
+                s(file_count)
+            ),
+            false,
+        );
     }
 
     pub(crate) fn insight_action(&mut self, action: InsightAction) {
@@ -261,10 +548,16 @@ impl AppState {
             InsightAction::Cancel => {
                 self.completion = None;
                 self.signature = None;
+                self.highlights = None;
             }
             InsightAction::HoverAt(idx) => self.hover_at(idx),
             InsightAction::HoverEnd => self.hover = None,
             InsightAction::GotoDefinition(at) => self.goto_definition(at),
+            InsightAction::FindUsages => self.find_usages(),
+            InsightAction::OpenUsage(i) => self.open_usage(i),
+            InsightAction::RenameSymbol => self.rename_symbol(),
+            InsightAction::RenameConfirm => self.confirm_rename(),
+            InsightAction::RenameCancel => self.rename = None,
             InsightAction::ParameterInfo => {
                 if let Some(seq) = self.request_insight(InsightKind::Signature, None) {
                     let path = self.active_tab().and_then(|t| t.path.clone());
@@ -504,6 +797,91 @@ impl AppState {
                         s.active = sig.active;
                     }
                     None => self.signature = None,
+                }
+            }
+            InsightResult::References(list) => {
+                let Some(u) = &mut self.usages else { return };
+                if u.waiting != Some(seq) {
+                    return;
+                }
+                u.waiting = None;
+                let mut items = Vec::with_capacity(list.len());
+                for usage in list {
+                    let s = usage.span;
+                    // Open tabs show what the editor shows, not the saved file.
+                    let preview = self
+                        .editors
+                        .iter()
+                        .find(|t| t.path.as_deref() == Some(s.path.as_path()))
+                        .filter(|t| s.line < t.buffer.len_lines())
+                        .map_or(usage.preview, |t| t.buffer.line_content(s.line).to_string());
+                    let start = lsp::char_col(&preview, s.col, s.unit);
+                    let end = if s.end_line == s.line {
+                        lsp::char_col(&preview, s.end_col, s.unit)
+                    } else {
+                        preview.chars().count()
+                    };
+                    items.push(UsageItem {
+                        path: s.path,
+                        line: s.line,
+                        col: s.col,
+                        unit: s.unit,
+                        preview,
+                        start,
+                        end: end.max(start),
+                    });
+                }
+                let name = u.name.clone();
+                u.items = items;
+                if u.items.is_empty() {
+                    self.report(format!("No usages of {name} found"), false);
+                }
+            }
+            InsightResult::Highlights(spans) => {
+                let Some(h) = &self.highlights else { return };
+                if h.waiting != Some(seq) {
+                    return;
+                }
+                let (path, version) = (h.path.clone(), h.version);
+                let ranges: Vec<std::ops::Range<usize>> = match self
+                    .editors
+                    .iter()
+                    .find(|t| t.path.as_deref() == Some(path.as_path()))
+                    .filter(|t| t.buffer.version() == version)
+                {
+                    Some(t) => {
+                        let b = &t.buffer;
+                        let at = |line: usize, col: usize, unit: lsp::ColumnUnit| {
+                            let text = b.line_content(line).to_string();
+                            b.char_idx(LineCol {
+                                line,
+                                col: lsp::char_col(&text, col, unit),
+                            })
+                        };
+                        spans
+                            .into_iter()
+                            .filter(|s| s.line < b.len_lines() && s.end_line < b.len_lines())
+                            .map(|s| at(s.line, s.col, s.unit)..at(s.end_line, s.end_col, s.unit))
+                            .filter(|r| r.end > r.start)
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                if let Some(h) = &mut self.highlights {
+                    h.waiting = None;
+                    // One use is the name itself: nothing to point out.
+                    h.ranges = if ranges.len() > 1 { ranges } else { Vec::new() };
+                }
+            }
+            InsightResult::Rename(result) => {
+                let Some(r) = &mut self.rename else { return };
+                if r.waiting != Some(seq) {
+                    return;
+                }
+                r.waiting = None;
+                match result {
+                    Ok(files) => self.apply_rename(files),
+                    Err(e) => r.error = Some(e),
                 }
             }
         }
@@ -755,5 +1133,178 @@ mod tests {
         s.active_editor = Some(i);
         s.apply(Command::Insight(InsightAction::GotoDefinition(Some(14))));
         assert!(s.status.error, "no declaration of `new`");
+    }
+
+    fn running(s: &mut AppState, lang: crate::Language) {
+        s.servers.insert(
+            lang,
+            ServerInfo {
+                name: "Daedalus Basic".into(),
+                phase: ServerPhase::Running(String::new()),
+                caps: lsp::ServerCaps::default(),
+            },
+        );
+    }
+
+    fn span(path: &str, line: usize, col: usize, end: usize) -> lsp::Span {
+        lsp::Span {
+            path: std::path::PathBuf::from(path),
+            line,
+            col,
+            end_line: line,
+            end_col: end,
+            unit: lsp::ColumnUnit::Utf16,
+        }
+    }
+
+    fn insight_seq(fx: &[Command], want: InsightKind) -> u64 {
+        fx.iter()
+            .find_map(|c| match c {
+                Command::LspInsight { kind, seq, .. } if *kind == want => Some(*seq),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {want:?} request in {fx:?}"))
+    }
+
+    #[test]
+    fn find_usages_rename_and_highlights_go_through_the_server() {
+        let _langs = crate::edition::all_languages();
+        let mut s = state_with("fn carve() {}\nfn main() { carve(); }\n", "a.rs");
+        // Without a server each one says what it needs.
+        s.apply(Command::Edit(EditorAction::SetCursor {
+            char_idx: 4,
+            extend: false,
+        }));
+        s.apply(Command::Insight(InsightAction::FindUsages));
+        assert!(s.status.error && s.status.activity.contains("language server"));
+        assert!(s.highlights.is_none());
+
+        running(&mut s, crate::Language::Rust);
+        // A caret move onto a name asks for its uses in this file.
+        let fx = s.apply(Command::Edit(EditorAction::SetCursor {
+            char_idx: 5,
+            extend: false,
+        }));
+        let fx: Vec<Command> = fx.into_iter().chain(s.effects.drain(..)).collect();
+        let seq = insight_seq(&fx, InsightKind::Highlight);
+        s.apply(Command::InsightResult {
+            seq,
+            result: InsightResult::Highlights(vec![
+                span("/p/a.rs", 0, 3, 8),
+                span("/p/a.rs", 1, 12, 17),
+            ]),
+        });
+        let h = s.highlights.as_ref().unwrap();
+        assert_eq!(h.ranges, vec![3..8, 26..31]);
+        // Typing drops them until the caret moves again.
+        s.apply(Command::Edit(EditorAction::Insert("x".into())));
+        assert!(s.highlights.is_none());
+        s.apply(Command::Edit(EditorAction::Backspace));
+
+        // Find Usages opens the Usages window and lists the answer.
+        let fx: Vec<Command> = s
+            .apply(Command::Insight(InsightAction::FindUsages))
+            .into_iter()
+            .chain(s.effects.drain(..))
+            .collect();
+        let seq = insight_seq(&fx, InsightKind::References);
+        assert_eq!(s.usages.as_ref().unwrap().name, "carve");
+        s.apply(Command::InsightResult {
+            seq,
+            result: InsightResult::References(vec![
+                lsp::Usage {
+                    span: span("/p/a.rs", 1, 12, 17),
+                    preview: "stale text on disk".into(),
+                },
+                lsp::Usage {
+                    span: span("/p/b.rs", 0, 0, 5),
+                    preview: "carve();".into(),
+                },
+            ]),
+        });
+        let u = s.usages.as_ref().unwrap();
+        assert_eq!(u.items.len(), 2);
+        assert_eq!(u.file_count(), 2);
+        // The open tab's line, not the saved one.
+        assert_eq!(u.items[0].preview, "fn main() { carve(); }");
+        assert_eq!((u.items[0].start, u.items[0].end), (12, 17));
+        s.apply(Command::Insight(InsightAction::OpenUsage(0)));
+        let t = s.active_tab().unwrap();
+        assert_eq!(t.buffer.cursor_line_col().line, 1);
+
+        // Rename: the open tab is edited in place, the other file goes to
+        // the app layer.
+        s.apply(Command::Insight(InsightAction::RenameSymbol));
+        assert_eq!(s.rename.as_ref().unwrap().old, "carve");
+        assert!(!s.rename.as_ref().unwrap().can_confirm());
+        s.apply(Command::RenameSymbolInput("dig deep".into()));
+        assert!(s.rename.as_ref().unwrap().problem().is_some());
+        s.apply(Command::RenameSymbolInput("dig".into()));
+        let fx: Vec<Command> = s
+            .apply(Command::Insight(InsightAction::RenameConfirm))
+            .into_iter()
+            .chain(s.effects.drain(..))
+            .collect();
+        assert!(fx.iter().any(|c| matches!(c,
+            Command::LspInsight { kind: InsightKind::Rename, new_name: Some(n), .. } if n == "dig")));
+        let seq = insight_seq(&fx, InsightKind::Rename);
+        // A refusal is shown in the dialog.
+        s.apply(Command::InsightResult {
+            seq,
+            result: InsightResult::Rename(Err("dig is taken".into())),
+        });
+        assert_eq!(
+            s.rename.as_ref().unwrap().error.as_deref(),
+            Some("dig is taken")
+        );
+        let fx: Vec<Command> = s
+            .apply(Command::Insight(InsightAction::RenameConfirm))
+            .into_iter()
+            .chain(s.effects.drain(..))
+            .collect();
+        let seq = insight_seq(&fx, InsightKind::Rename);
+        let fx: Vec<Command> = s
+            .apply(Command::InsightResult {
+                seq,
+                result: InsightResult::Rename(Ok(vec![
+                    lsp::FileEdit {
+                        path: "/p/a.rs".into(),
+                        edits: vec![
+                            (span("/p/a.rs", 0, 3, 8), "dig".into()),
+                            (span("/p/a.rs", 1, 12, 17), "dig".into()),
+                        ],
+                    },
+                    lsp::FileEdit {
+                        path: "/p/b.rs".into(),
+                        edits: vec![(span("/p/b.rs", 0, 0, 5), "dig".into())],
+                    },
+                ])),
+            })
+            .into_iter()
+            .chain(s.effects.drain(..))
+            .collect();
+        assert!(s.rename.is_none());
+        let t = s.active_tab().unwrap();
+        assert_eq!(
+            t.buffer.rope().to_string(),
+            "fn dig() {}\nfn main() { dig(); }\n"
+        );
+        assert!(fx.iter().any(|c| matches!(c,
+            Command::WriteFileEdits(f) if f.len() == 1 && f[0].path == std::path::Path::new("/p/b.rs"))));
+        assert!(
+            s.status.activity.contains("3 places in 2 files"),
+            "{}",
+            s.status.activity
+        );
+        // One undo puts the tab back.
+        s.apply(Command::Edit(EditorAction::Undo));
+        assert!(
+            s.active_tab()
+                .unwrap()
+                .buffer
+                .rope()
+                .to_string()
+                .contains("carve")
+        );
     }
 }

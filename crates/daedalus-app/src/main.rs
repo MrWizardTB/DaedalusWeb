@@ -5,6 +5,7 @@
 
 mod app;
 mod debug_adapter;
+mod file_edits;
 mod git_jobs;
 mod language_server;
 mod processes;

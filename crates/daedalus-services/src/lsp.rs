@@ -172,6 +172,12 @@ pub enum InsightKind {
     Hover,
     Definition,
     Signature,
+    /// Find Usages: every place the name under the caret is used.
+    References,
+    /// The uses of the name under the caret in this file, to highlight.
+    Highlight,
+    /// Rename Symbol; the new name travels with the request.
+    Rename,
 }
 
 impl InsightKind {
@@ -181,6 +187,9 @@ impl InsightKind {
             Self::Hover => "textDocument/hover",
             Self::Definition => "textDocument/definition",
             Self::Signature => "textDocument/signatureHelp",
+            Self::References => "textDocument/references",
+            Self::Highlight => "textDocument/documentHighlight",
+            Self::Rename => "textDocument/rename",
         }
     }
 }
@@ -192,6 +201,33 @@ pub struct Location {
     pub line: usize,
     pub col: usize,
     pub unit: ColumnUnit,
+}
+
+/// A range the server pointed at, start and end in `unit`s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub path: PathBuf,
+    pub line: usize,
+    pub col: usize,
+    pub end_line: usize,
+    pub end_col: usize,
+    pub unit: ColumnUnit,
+}
+
+/// One result of Find Usages: where, and the text of its line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usage {
+    pub span: Span,
+    /// The whole line as saved on disk (the editor swaps in the text of
+    /// open tabs).
+    pub preview: String,
+}
+
+/// What Rename Symbol changes in one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEdit {
+    pub path: PathBuf,
+    pub edits: Vec<(Span, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,17 +244,129 @@ pub enum InsightResult {
     Hover(String),
     Definition(Vec<Location>),
     Signature(Option<Signature>),
+    References(Vec<Usage>),
+    Highlights(Vec<Span>),
+    /// The edits, or why the server refused.
+    Rename(Result<Vec<FileEdit>, String>),
 }
 
 impl InsightResult {
-    fn empty(kind: InsightKind) -> Self {
+    /// "Nothing": the answer when the server failed or is not running.
+    pub fn empty(kind: InsightKind) -> Self {
         match kind {
             InsightKind::Completion => Self::Completion(Vec::new()),
             InsightKind::Hover => Self::Hover(String::new()),
             InsightKind::Definition => Self::Definition(Vec::new()),
             InsightKind::Signature => Self::Signature(None),
+            InsightKind::References => Self::References(Vec::new()),
+            InsightKind::Highlight => Self::Highlights(Vec::new()),
+            InsightKind::Rename => Self::Rename(Err("No language server is running".into())),
         }
     }
+}
+
+/// Most usages one Find Usages lists.
+const MAX_USAGES: usize = 5000;
+/// Files larger than this get no line preview.
+const MAX_PREVIEW_FILE: u64 = 4 << 20;
+
+fn parse_span(path: PathBuf, range: &Value, unit: ColumnUnit) -> Option<Span> {
+    let n = |p: &str| range.pointer(p).and_then(Value::as_u64).map(|v| v as usize);
+    Some(Span {
+        path,
+        line: n("/start/line")?,
+        col: n("/start/character")?,
+        end_line: n("/end/line")?,
+        end_col: n("/end/character")?,
+        unit,
+    })
+}
+
+/// `Location[]` with each line's text read from disk (once per file).
+fn parse_usages(result: &Value, unit: ColumnUnit) -> Vec<Usage> {
+    let mut files: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    let mut out: Vec<Usage> = result
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .take(MAX_USAGES)
+        .filter_map(|v| {
+            let path = uri_to_path(v.get("uri")?.as_str()?)?;
+            let span = parse_span(path, v.get("range")?, unit)?;
+            let lines = files.entry(span.path.clone()).or_insert_with(|| {
+                let small = std::fs::metadata(&span.path)
+                    .is_ok_and(|m| m.is_file() && m.len() <= MAX_PREVIEW_FILE);
+                small
+                    .then(|| std::fs::read_to_string(&span.path).ok())
+                    .flatten()
+                    .map(|t| t.lines().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            });
+            let preview = lines.get(span.line).cloned().unwrap_or_default();
+            Some(Usage { span, preview })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        (&a.span.path, a.span.line, a.span.col).cmp(&(&b.span.path, b.span.line, b.span.col))
+    });
+    out.dedup_by(|a, b| a.span == b.span);
+    out
+}
+
+/// `DocumentHighlight[]` in the requested file.
+fn parse_highlights(result: &Value, path: &Path, unit: ColumnUnit) -> Vec<Span> {
+    result
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .take(2000)
+        .filter_map(|h| parse_span(path.to_path_buf(), h.get("range")?, unit))
+        .collect()
+}
+
+/// A `WorkspaceEdit`: `changes` or `documentChanges`. File creates,
+/// renames and deletes are refused: Rename Symbol only edits text.
+fn parse_workspace_edit(result: &Value, unit: ColumnUnit) -> Result<Vec<FileEdit>, String> {
+    let text_edits = |path: PathBuf, edits: &Value| -> FileEdit {
+        let edits = edits
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|e| {
+                let span = parse_span(path.clone(), e.get("range")?, unit)?;
+                Some((span, e.get("newText")?.as_str()?.to_owned()))
+            })
+            .collect();
+        FileEdit { path, edits }
+    };
+    let mut out: Vec<FileEdit> = Vec::new();
+    if let Some(changes) = result.get("documentChanges").and_then(Value::as_array) {
+        for c in changes {
+            if c.get("kind").is_some() {
+                return Err("The server wants to create, move or delete files; Rename Symbol only changes text".into());
+            }
+            let Some(path) = c
+                .pointer("/textDocument/uri")
+                .and_then(Value::as_str)
+                .and_then(uri_to_path)
+            else {
+                continue;
+            };
+            out.push(text_edits(path, c.get("edits").unwrap_or(&Value::Null)));
+        }
+    } else if let Some(changes) = result.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in changes {
+            if let Some(path) = uri_to_path(uri) {
+                out.push(text_edits(path, edits));
+            }
+        }
+    }
+    out.retain(|f| !f.edits.is_empty());
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    if out.is_empty() {
+        return Err("Nothing to rename here".into());
+    }
+    Ok(out)
 }
 
 fn parse_completion(result: &Value, unit: ColumnUnit) -> Vec<crate::intellisense::CompletionItem> {
@@ -428,8 +576,8 @@ pub struct LspClient {
     pub unit: ColumnUnit,
     next_id: i64,
     pending: HashMap<i64, String>,
-    /// Code-insight requests in flight: id → (kind, caller's number).
-    insight: HashMap<i64, (InsightKind, u64)>,
+    /// Code-insight requests in flight: id → (kind, caller's number, file).
+    insight: HashMap<i64, (InsightKind, u64, PathBuf)>,
     docs: HashMap<PathBuf, DocState>,
     progress: HashMap<String, String>,
 }
@@ -490,6 +638,9 @@ impl LspClient {
                         },
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
                         "definition": {"linkSupport": true},
+                        "references": {},
+                        "documentHighlight": {},
+                        "rename": {"prepareSupport": false},
                         "signatureHelp": {
                             "signatureInformation": {
                                 "parameterInformation": {"labelOffsetSupport": true},
@@ -498,7 +649,11 @@ impl LspClient {
                         },
                         "publishDiagnostics": {"relatedInformation": false, "versionSupport": true}
                     },
-                    "workspace": {"configuration": true, "workspaceFolders": true}
+                    "workspace": {
+                        "configuration": true,
+                        "workspaceFolders": true,
+                        "workspaceEdit": {"documentChanges": true}
+                    }
                 },
                 "initializationOptions": options
             }),
@@ -602,11 +757,14 @@ impl LspClient {
     ) -> Value {
         let id = self.next_id;
         self.next_id += 1;
-        self.insight.insert(id, (kind, seq));
+        self.insight.insert(id, (kind, seq, path.to_path_buf()));
         let mut params = json!({
             "textDocument": {"uri": path_to_uri(path)},
             "position": {"line": line, "character": col}
         });
+        if kind == InsightKind::References {
+            params["context"] = json!({"includeDeclaration": true});
+        }
         if kind == InsightKind::Completion {
             // 2: typed a trigger character the server asked for; 1: invoked.
             params["context"] = match trigger {
@@ -615,6 +773,20 @@ impl LspClient {
             };
         }
         json!({"jsonrpc": "2.0", "id": id, "method": kind.method(), "params": params})
+    }
+
+    /// Rename Symbol at a position (`col` in the server's units).
+    pub fn rename_request(
+        &mut self,
+        seq: u64,
+        path: &Path,
+        line: usize,
+        col: usize,
+        new_name: &str,
+    ) -> Value {
+        let mut msg = self.insight_request(InsightKind::Rename, seq, path, line, col, None);
+        msg["params"]["newName"] = json!(new_name);
+        msg
     }
 
     pub fn shutdown(&mut self) -> Vec<Value> {
@@ -700,7 +872,11 @@ impl LspClient {
         match (method, id) {
             // Response to one of our requests.
             (None, Some(id)) => {
-                if let Some((kind, seq)) = id.as_i64().and_then(|i| self.insight.remove(&i)) {
+                if let Some((kind, seq, path)) = id.as_i64().and_then(|i| self.insight.remove(&i)) {
+                    let refused = msg
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     let result = match msg.get("result") {
                         Some(r) if msg.get("error").is_none() => match kind {
                             InsightKind::Completion => {
@@ -711,7 +887,23 @@ impl LspClient {
                                 InsightResult::Definition(parse_locations(r, self.unit))
                             }
                             InsightKind::Signature => InsightResult::Signature(parse_signature(r)),
+                            InsightKind::References => {
+                                InsightResult::References(parse_usages(r, self.unit))
+                            }
+                            InsightKind::Highlight => {
+                                InsightResult::Highlights(parse_highlights(r, &path, self.unit))
+                            }
+                            InsightKind::Rename if r.is_null() => {
+                                InsightResult::Rename(Err("Nothing to rename here".into()))
+                            }
+                            InsightKind::Rename => {
+                                InsightResult::Rename(parse_workspace_edit(r, self.unit))
+                            }
                         },
+                        // A refused rename says why.
+                        _ if kind == InsightKind::Rename => InsightResult::Rename(Err(
+                            refused.unwrap_or_else(|| "Nothing to rename here".into())
+                        )),
                         // Errors and nulls answer "nothing", so the UI stops waiting.
                         _ => InsightResult::empty(kind),
                     };

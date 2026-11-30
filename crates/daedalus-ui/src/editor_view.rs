@@ -557,6 +557,31 @@ fn code_area(
             }
         }
 
+        // Uses of the name under the caret.
+        if let Some(h) = &state.highlights
+            && h.version == buf.version()
+            && tab.path.as_deref() == Some(h.path.as_path())
+        {
+            for r in &h.ranges {
+                let s = buf.line_col(r.start);
+                let e = buf.line_col(r.end);
+                if s.line != e.line || !(first..last).contains(&s.line) {
+                    continue;
+                }
+                let content = buf.line_content(s.line);
+                let x0 = origin.x + PAD_LEFT + visual_col(content, s.col) as f32 * cw;
+                let x1 = origin.x + PAD_LEFT + visual_col(content, e.col) as f32 * cw;
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(x0, line_top(s.line) + 1.0),
+                        pos2(x1, line_top(s.line) + lh() - 1.0),
+                    ),
+                    2.0,
+                    theme::selection().gamma_multiply(0.55),
+                );
+            }
+        }
+
         // Indent guides: a faint line at each indent step the line is
         // indented past. Blank lines take the smaller indent of their
         // neighbours, so guides run through gaps but stop at closing braces.
@@ -1028,6 +1053,7 @@ fn keyboard(ui: &Ui, bus: &mut CommandBus, popups: Popups) {
                 Key::Space if m.command => Some(InsightAction::Complete),
                 Key::B if m.command && !m.shift => Some(InsightAction::GotoDefinition(None)),
                 Key::P if m.command && !m.shift => Some(InsightAction::ParameterInfo),
+                Key::F6 if m.shift && !m.command && !m.alt => Some(InsightAction::RenameSymbol),
                 _ => None,
             };
             if let Some(a) = insight {

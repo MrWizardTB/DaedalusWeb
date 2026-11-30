@@ -9,7 +9,7 @@ pub mod tools;
 pub mod vcs;
 
 pub use build::{gradle, maven};
-pub use editor::{bookmarks, diff, problems, search_everywhere, structure};
+pub use editor::{bookmarks, diff, problems, search_everywhere, structure, usages};
 pub use project::{clone, new_project, open_project, project_structure, run_configurations};
 pub use shell::{confirm, file_prompt, main_window, modal, welcome};
 pub use tools::{database, debugger, plugins, profiler, settings, terminal};

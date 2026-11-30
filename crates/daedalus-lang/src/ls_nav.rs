@@ -200,6 +200,107 @@ pub fn occurrences(text: &str, word: &str, limit: usize) -> Vec<(usize, usize, u
     out
 }
 
+/// The call the caret at (`line`, UTF-16 `character`) is inside: the
+/// called name, the index of the argument the caret is in, and whether it
+/// is a method call (`x.name(` or `x->name(`). Looks back at most 4 KB;
+/// strings and comments are not skipped.
+pub fn call_at(text: &str, line: usize, character: usize) -> Option<(String, usize, bool)> {
+    let mut offset = 0;
+    for (n, l) in text.split_inclusive('\n').enumerate() {
+        if n == line {
+            let mut units = 0;
+            let mut at = l.trim_end_matches(['\n', '\r']).len();
+            for (i, c) in l.char_indices() {
+                if units >= character || c == '\n' {
+                    at = i;
+                    break;
+                }
+                units += c.len_utf16();
+            }
+            offset += at;
+            break;
+        }
+        offset += l.len();
+    }
+    let before = &text[..offset.min(text.len())];
+    let mut depth = 0usize;
+    let mut commas = 0usize;
+    let mut open = None;
+    for (i, c) in before.char_indices().rev().take(4096) {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth > 0 => depth -= 1,
+            '(' => {
+                open = Some(i);
+                break;
+            }
+            // Inside a list literal that is itself an argument.
+            '[' => commas = 0,
+            '{' | ';' => return None,
+            ',' if depth == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    let head = before[..open?].trim_end();
+    let name_start = head
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| intellisense::is_ident_char(*c))
+        .last()
+        .map(|(i, _)| i)?;
+    let name = &head[name_start..];
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let lead = head[..name_start].trim_end();
+    let method = lead.ends_with('.') || lead.ends_with("->");
+    Some((name.to_owned(), commas, method))
+}
+
+/// The parameters inside the first parentheses of a signature such as
+/// `unwind(rooms: &[Room], depth: usize)`, as UTF-16 ranges of `label`.
+pub fn param_ranges(label: &str) -> Vec<(usize, usize)> {
+    let Some(open) = label.find('(') else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = open + 1;
+    let mut prev = '(';
+    let push = |s: usize, e: usize, out: &mut Vec<(usize, usize)>| {
+        let part = &label[s..e];
+        let lead = part.len() - part.trim_start().len();
+        let p = part.trim();
+        if !p.is_empty() {
+            let s16 = utf16_len(&label[..s + lead]);
+            out.push((s16, s16 + utf16_len(p)));
+        }
+    };
+    for (i, c) in label[open + 1..]
+        .char_indices()
+        .map(|(i, c)| (i + open + 1, c))
+    {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            '>' if prev == '-' || prev == '=' => {}
+            ')' | ']' | '}' | '>' if depth > 0 => depth -= 1,
+            ')' => {
+                push(start, i, &mut out);
+                return out;
+            }
+            ',' if depth == 0 => {
+                push(start, i, &mut out);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    // Cut off (the outline shortens long headers): keep what is there.
+    push(start, label.len(), &mut out);
+    out
+}
+
 /// `word` in `line` as a whole word: its byte offset.
 pub fn find_word(line: &str, word: &str) -> Option<usize> {
     line.match_indices(word).map(|(i, _)| i).find(|&i| {
@@ -428,5 +529,32 @@ mod tests {
         ws2.set_root(Some(PathBuf::from("/")));
         assert!(ws2.files(Language::Rust).is_empty(), "never the whole disk");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn calls_and_parameters() {
+        let t = "let x = walk(maze, [1, 2], depth";
+        assert_eq!(call_at(t, 0, t.len()), Some(("walk".into(), 2, false)));
+        let t = "  maze.carve(";
+        assert_eq!(call_at(t, 0, t.len()), Some(("carve".into(), 0, true)));
+        // Nested call closed before the caret: still the outer one.
+        let t = "a\nf(g(1, 2), ";
+        assert_eq!(call_at(t, 1, 12), Some(("f".into(), 1, false)));
+        assert_eq!(call_at("{ x, y", 0, 6), None);
+        assert_eq!(call_at("(a, b", 0, 5), None);
+
+        let label = "walk(maze: &Maze, path: Vec<(u8, u8)>, f: impl Fn(u8) -> u8)";
+        let r = param_ranges(label);
+        let units: Vec<u16> = label.encode_utf16().collect();
+        let parts: Vec<String> = r
+            .iter()
+            .map(|&(s, e)| String::from_utf16_lossy(&units[s..e]))
+            .collect();
+        assert_eq!(
+            parts,
+            ["maze: &Maze", "path: Vec<(u8, u8)>", "f: impl Fn(u8) -> u8"]
+        );
+        assert!(param_ranges("carve()").is_empty());
+        assert_eq!(param_ranges("cut(a, b…").len(), 2);
     }
 }
