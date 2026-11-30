@@ -329,7 +329,7 @@ pub fn offers_language(language: &str) -> bool {
 /// The edition whose languages apply: the binary's own, unless a unit
 /// test overrode it on its thread ([`as_edition`], [`all_languages`]).
 /// This crate's own unit tests start with every language.
-fn language_edition() -> Option<&'static EditionInfo> {
+pub fn language_edition() -> Option<&'static EditionInfo> {
     if let Some(o) = OVERRIDE.with(std::cell::Cell::get) {
         return o;
     }

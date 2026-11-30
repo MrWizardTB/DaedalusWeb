@@ -13,6 +13,11 @@ use crate::language::Language;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PluginCategory {
     Languages,
+    /// Shared plugins (DaedalusPlugins), by pack.
+    Web,
+    Mobile,
+    Java,
+    DevOps,
     Debugging,
     VersionControl,
     BuildTools,
@@ -21,12 +26,18 @@ pub enum PluginCategory {
     Testing,
     Database,
     Profiling,
+    /// Shared plugins from a pack the IDE does not know.
+    Other,
     Daedalus,
 }
 
 impl PluginCategory {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::Languages,
+        Self::Web,
+        Self::Mobile,
+        Self::Java,
+        Self::DevOps,
         Self::Debugging,
         Self::VersionControl,
         Self::BuildTools,
@@ -35,6 +46,7 @@ impl PluginCategory {
         Self::Testing,
         Self::Database,
         Self::Profiling,
+        Self::Other,
         Self::Daedalus,
     ];
 
@@ -49,6 +61,11 @@ impl PluginCategory {
             Self::Testing => "Testing",
             Self::Database => "Database",
             Self::Profiling => "Profiling",
+            Self::Web => "Web",
+            Self::Mobile => "Mobile",
+            Self::Java => "Java",
+            Self::DevOps => "DevOps",
+            Self::Other => "Other plugins",
             Self::Daedalus => "Built in",
         }
     }
@@ -65,6 +82,8 @@ pub enum Probe {
     Adapter(AdapterKind),
     /// The first executable found on PATH (or a toolchain bin directory).
     Exe(&'static [&'static str]),
+    /// The `n`th shared plugin ([`crate::shared_plugins::get`]).
+    Shared(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +105,18 @@ pub struct PluginDef {
 impl PluginDef {
     /// Language servers and debug adapters can be switched off.
     pub fn can_disable(&self) -> bool {
-        matches!(self.probe, Probe::Lsp(_) | Probe::Adapter(_))
+        matches!(
+            self.probe,
+            Probe::Lsp(_) | Probe::Adapter(_) | Probe::Shared(_)
+        )
+    }
+
+    /// The shared plugin behind this row, if it is one.
+    pub fn shared(&self) -> Option<&'static crate::shared_plugins::Plugin> {
+        match self.probe {
+            Probe::Shared(n) => crate::shared_plugins::get(n as usize),
+            _ => None,
+        }
     }
 }
 
@@ -130,6 +160,13 @@ pub fn catalog() -> &'static [PluginDef] {
         all.extend(crate::dev_tools::TOOLS.iter().map(dev_tool_plugin));
         all.extend_from_slice(&fixed[tools_at..]);
         all.retain(in_edition);
+        // Shared plugins are already this edition's; skip an id the IDE
+        // itself uses.
+        for def in shared_plugins() {
+            if !all.iter().any(|p| p.id == def.id) {
+                all.push(def);
+            }
+        }
         all
     })
 }
@@ -142,7 +179,7 @@ fn tool_languages(def: &PluginDef) -> &'static [Language] {
     const JVM: &[Language] = &[Java, Kotlin];
     const WEB: &[Language] = &[JavaScript, TypeScript, Html, Css, Scss, Less, Vue, Svelte];
     match def.probe {
-        Probe::Lsp(_) => &[],
+        Probe::Lsp(_) | Probe::Shared(_) => &[],
         Probe::Adapter(AdapterKind::Gdb | AdapterKind::LldbDap) => NATIVE,
         Probe::Adapter(AdapterKind::Debugpy) => &[Python],
         Probe::Exe(_) | Probe::Bundled => match def.id {
@@ -175,6 +212,48 @@ pub fn in_edition(def: &PluginDef) -> bool {
     }
     let langs = tool_languages(def);
     langs.is_empty() || crate::edition::allows_any(langs)
+}
+
+/// The Plugins rows for the shared plugins this edition shows. Built once
+/// per run, so their strings are leaked to get the `'static` lifetime.
+fn shared_plugins() -> Vec<PluginDef> {
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    crate::shared_plugins::visible()
+        .enumerate()
+        .take(u16::MAX as usize)
+        .map(|(n, p)| PluginDef {
+            id: leak(p.id.clone()),
+            name: leak(p.name.clone()),
+            vendor: leak(if p.group.is_empty() {
+                p.kind().to_owned()
+            } else {
+                format!("{} · {}", p.kind(), p.group)
+            }),
+            category: match p.pack.as_str() {
+                "languages" => PluginCategory::Languages,
+                "web" => PluginCategory::Web,
+                "mobile" => PluginCategory::Mobile,
+                "java" => PluginCategory::Java,
+                "devops" => PluginCategory::DevOps,
+                "databases" => PluginCategory::Database,
+                _ => PluginCategory::Other,
+            },
+            description: leak(p.description.clone()),
+            probe: Probe::Shared(n as u16),
+            install: leak(p.install_command().to_owned()),
+            note: leak(p.note.clone()),
+            badge: "",
+        })
+        .collect()
+}
+
+/// The shared plugins the project at `root` uses (from their marker
+/// files). Reads a few small files; call it off the UI thread.
+pub fn used_in(root: &Path) -> Vec<String> {
+    crate::shared_plugins::visible()
+        .filter(|p| p.used_in(root))
+        .map(|p| p.id.clone())
+        .collect()
 }
 
 /// The Plugins row for a formatter, linter or test runner.
@@ -609,11 +688,14 @@ pub enum Detected {
         version: String,
     },
     Missing,
+    /// A library or hosted service: added to a project or used online,
+    /// not installed on this machine.
+    NotInstalled,
 }
 
 impl Detected {
     pub fn installed(&self) -> bool {
-        !matches!(self, Self::Missing)
+        !matches!(self, Self::Missing | Self::NotInstalled)
     }
 }
 
@@ -642,6 +724,20 @@ pub fn detect(def: &PluginDef) -> Detected {
             .find_map(|n| crate::lsp::locate_exe(n))
             .map(found)
             .unwrap_or(Detected::Missing),
+        // Only looked up, never run: a plugin file names the program.
+        Probe::Shared(n) => match crate::shared_plugins::get(n as usize) {
+            Some(p) if p.exes.is_empty() => Detected::NotInstalled,
+            Some(p) => p
+                .exes
+                .iter()
+                .find_map(|e| crate::lsp::locate_exe(e))
+                .map(|path| Detected::Found {
+                    path,
+                    version: String::new(),
+                })
+                .unwrap_or(Detected::Missing),
+            None => Detected::Missing,
+        },
     }
 }
 
@@ -726,6 +822,8 @@ pub enum PluginTab {
     All,
     Installed,
     Missing,
+    /// Shared plugins the open project uses.
+    Project,
 }
 
 /// The Plugins window.
@@ -738,6 +836,8 @@ pub struct PluginsView {
     pub category: Option<PluginCategory>,
     pub query: String,
     pub selected: Option<&'static str>,
+    /// Shared plugins the open project uses, from the last scan.
+    pub used: Vec<String>,
 }
 
 impl PluginsView {
@@ -752,10 +852,16 @@ impl PluginsView {
     fn passes_tab(&self, def: &PluginDef, tab: PluginTab) -> bool {
         match (tab, self.status(def.id)) {
             (PluginTab::All, _) => true,
-            (_, None) => false,
+            (PluginTab::Project, _) => self.is_used(def.id),
+            (_, None | Some(Detected::NotInstalled)) => false,
             (PluginTab::Installed, Some(d)) => d.installed(),
             (PluginTab::Missing, Some(d)) => !d.installed(),
         }
+    }
+
+    /// Whether the open project uses this shared plugin.
+    pub fn is_used(&self, id: &str) -> bool {
+        self.used.iter().any(|u| u == id)
     }
 
     /// How many plugins a tab lists (ignoring category and search).
@@ -854,6 +960,31 @@ impl crate::state::AppState {
                     false,
                 );
             }
+            PluginAction::RunTask(id, n) => {
+                let Some(task) = find(&id)
+                    .and_then(PluginDef::shared)
+                    .and_then(|p| p.tasks.get(n))
+                else {
+                    return;
+                };
+                if self.project.root.is_none() {
+                    self.report(
+                        "Open a project first: plugin commands run in its folder",
+                        true,
+                    );
+                    return;
+                }
+                // The click is the explicit action: the command is typed
+                // into a new Terminal tab in the project folder and run.
+                self.dialog = None;
+                self.new_terminal_pub(None);
+                if let Some(tid) = self.terminals.sessions.last().map(|s| s.id) {
+                    let mut bytes = task.run.clone().into_bytes();
+                    bytes.push(b'\r');
+                    self.effects.push(Command::TerminalInput { id: tid, bytes });
+                }
+                self.report(format!("{}: {}", task.name, task.run), false);
+            }
             PluginAction::CopyInstall(id) => {
                 if let Some(def) = find(&id) {
                     let text = if def.install.is_empty() {
@@ -878,6 +1009,10 @@ impl crate::state::AppState {
     pub(crate) fn plugins_scanned(&mut self, found: Vec<(String, Detected)>) {
         self.plugins.scanning = false;
         self.plugins.detected = Some(found);
+    }
+
+    pub(crate) fn plugins_used(&mut self, used: Vec<String>) {
+        self.plugins.used = used;
     }
 }
 
@@ -950,10 +1085,73 @@ mod tests {
         );
         v.category = None;
         v.query = "CLANGD".into();
-        assert_eq!(
-            v.visible().iter().map(|p| p.id).collect::<Vec<_>>(),
-            ["lsp-cpp"]
-        );
+        let found: Vec<&str> = v.visible().iter().map(|p| p.id).collect();
+        assert_eq!(found.first(), Some(&"lsp-cpp"));
+        assert!(v.visible().iter().all(|p| {
+            (p.name.to_lowercase() + &p.description.to_lowercase()).contains("clangd")
+        }));
+    }
+
+    #[test]
+    fn shared_plugins_follow_the_edition() {
+        crate::edition::as_edition("devops", || {
+            let docker = find("docker").expect("Docker in DevOps");
+            assert_eq!(docker.category, PluginCategory::DevOps);
+            assert!(docker.shared().is_some_and(|p| !p.tasks.is_empty()));
+            assert!(find("flutter").is_none());
+        });
+        crate::edition::as_edition("mobile", || {
+            assert_eq!(
+                find("flutter").map(|p| p.category),
+                Some(PluginCategory::Mobile)
+            );
+        });
+        crate::edition::as_edition("java", || {
+            assert_eq!(
+                find("spring-boot").map(|p| p.category),
+                Some(PluginCategory::Java)
+            );
+            assert!(matches!(
+                detect(find("spring-boot").unwrap()),
+                Detected::NotInstalled
+            ));
+        });
+    }
+
+    #[test]
+    fn plugin_file_types_colour_files_in_their_edition() {
+        use crate::language::Language;
+        crate::edition::as_edition("devops", || {
+            let l = Language::from_path(Path::new("ci/Jenkinsfile"));
+            assert_eq!(l, Language::PlainText, "Groovy is not a DevOps language");
+            assert_eq!(
+                Language::from_path(Path::new("site/top.sls")).display_name(),
+                "YAML"
+            );
+        });
+        crate::edition::as_edition("java", || {
+            assert_eq!(
+                Language::from_path(Path::new("Jenkinsfile")).display_name(),
+                "Groovy"
+            );
+        });
+    }
+
+    #[test]
+    fn running_a_task_types_it_into_a_terminal() {
+        crate::edition::as_edition("devops", || {
+            let mut s = crate::state::AppState::default();
+            s.plugin_action(crate::command::PluginAction::RunTask("docker".into(), 0));
+            assert!(s.terminals.sessions.is_empty(), "no project: nothing runs");
+            s.project.root = Some(std::env::temp_dir());
+            s.plugin_action(crate::command::PluginAction::RunTask("docker".into(), 0));
+            assert_eq!(s.terminals.sessions.len(), 1);
+            assert!(s.effects.iter().any(|e| matches!(
+                e,
+                crate::command::Command::TerminalInput { bytes, .. }
+                    if bytes.ends_with(b"docker build -t app .\r")
+            )));
+        });
     }
 
     #[test]

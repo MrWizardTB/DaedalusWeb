@@ -70,7 +70,11 @@ pub struct DaedalusApp {
 }
 
 /// A background open: path, caret line, the tab or why it failed.
-type LoadedFile = (PathBuf, Option<usize>, std::io::Result<daedalus_core::state::EditorTab>);
+type LoadedFile = (
+    PathBuf,
+    Option<usize>,
+    std::io::Result<daedalus_core::state::EditorTab>,
+);
 
 /// Breakpoints per file, as the adapter receives them.
 type FileBreakpoints = Vec<(PathBuf, Vec<daedalus_core::dap::SourceBreakpoint>)>;
@@ -717,8 +721,12 @@ impl DaedalusApp {
                 }
             }
             Command::ScanPlugins => {
-                let started = self.spawn_job(ctx, "plugins", |send| {
-                    send(Command::PluginsScanned(daedalus_core::plugins::scan()))
+                let root = self.state.project.root.clone();
+                let started = self.spawn_job(ctx, "plugins", move |send| {
+                    send(Command::PluginsScanned(daedalus_core::plugins::scan()));
+                    if let Some(root) = root {
+                        send(Command::PluginsUsed(daedalus_core::plugins::used_in(&root)));
+                    }
                 });
                 if started.is_err() {
                     self.bus.push(Command::PluginsScanned(Vec::new()));

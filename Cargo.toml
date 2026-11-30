@@ -19,6 +19,8 @@ daedalus-lang = { path = "crates/daedalus-lang" }
 daedalus-services = { path = "crates/daedalus-services" }
 daedalus-core = { path = "crates/daedalus-core" }
 daedalus-ui = { path = "crates/daedalus-ui" }
+# Shared plugins (one repo for every IDE, the HUB and Agora): data only.
+daedalus-plugins = { path = "../DaedalusPlugins" }
 eframe = "0.37"
 egui = "0.37"
 resvg = { version = "0.45", default-features = false, features = ["text"] }

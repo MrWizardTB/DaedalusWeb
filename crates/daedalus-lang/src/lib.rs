@@ -17,6 +17,7 @@ pub mod more_languages;
 pub mod outline;
 pub mod project;
 pub mod servers;
+pub mod shared_plugins;
 pub mod starters;
 pub mod syntax;
 #[cfg(test)]

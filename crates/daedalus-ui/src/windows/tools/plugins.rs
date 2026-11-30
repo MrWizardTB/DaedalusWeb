@@ -1,7 +1,9 @@
 //! Plugins (Plugins artboard): the language servers, debug adapters and
 //! tools Daedalus integrates with, what was found on this machine, and
-//! how to install what is missing. Tabs All / Installed / Missing, a
-//! category list on the left and a search box.
+//! how to install what is missing. Tabs All / Installed / Missing / This
+//! project, a category list on the left and a search box. Shared plugins
+//! (DaedalusPlugins: Web, Mobile, Java, DevOps, Databases, Languages) show
+//! a lettered tile and a Run menu with their commands.
 
 use daedalus_core::plugins::{
     Detected, PluginCategory, PluginDef, PluginTab, PluginsView, Probe, catalog,
@@ -68,6 +70,7 @@ fn header_row(ui: &mut Ui, rect: Rect, view: &PluginsView, cmds: &mut Vec<Comman
         (PluginTab::All, "All"),
         (PluginTab::Installed, "Installed"),
         (PluginTab::Missing, "Missing"),
+        (PluginTab::Project, "This project"),
     ] {
         let text = if view.detected.is_some() {
             format!("{label} ({})", view.count(tab))
@@ -117,6 +120,9 @@ fn categories(ui: &mut Ui, rect: Rect, view: &PluginsView, cmds: &mut Vec<Comman
         cmds.push(Command::Plugin(PluginAction::Category(None)));
     }
     for c in PluginCategory::ALL {
+        if !catalog().iter().any(|p| p.category == c) {
+            continue;
+        }
         if widgets::nav_item(&mut n, c.title(), view.category == Some(c), false).clicked() {
             cmds.push(Command::Plugin(PluginAction::Category(Some(c))));
         }
@@ -164,6 +170,11 @@ fn category_color(c: PluginCategory) -> Color32 {
         PluginCategory::Testing => theme::syntax::string(),
         PluginCategory::Database => theme::syntax::number(),
         PluginCategory::Profiling => theme::syntax::ty(),
+        PluginCategory::Web
+        | PluginCategory::Mobile
+        | PluginCategory::Java
+        | PluginCategory::DevOps
+        | PluginCategory::Other => theme::info(),
         PluginCategory::Daedalus => theme::accent(),
     }
 }
@@ -179,11 +190,38 @@ fn category_icon(c: PluginCategory) -> Icon {
         PluginCategory::Testing => Icon::TestFile,
         PluginCategory::Database => Icon::Database,
         PluginCategory::Profiling => Icon::Profiler,
+        PluginCategory::Web => Icon::Structure,
+        PluginCategory::Mobile => Icon::Maximize,
+        PluginCategory::Java => Icon::JavaFile,
+        PluginCategory::DevOps => Icon::Package,
+        PluginCategory::Other => Icon::Plugin,
         PluginCategory::Daedalus => Icon::Logo,
     }
 }
 
 fn badge(ui: &Ui, rect: Rect, def: &PluginDef) {
+    // Shared plugins: a tile in the plugin's colour with its letters (the
+    // same icon the HUB and the website draw).
+    if let Probe::Shared(n) = def.probe
+        && let Some((mark, [r, g, b])) = daedalus_core::shared_plugins::icon(n as usize)
+    {
+        ui.painter()
+            .rect_filled(rect, 9.0, Color32::from_rgb(r, g, b));
+        ui.painter().hline(
+            (rect.left() + 9.0)..=(rect.right() - 9.0),
+            rect.bottom() - 8.0,
+            Stroke::new(1.5, Color32::from_white_alpha(90)),
+        );
+        let size = if mark.chars().count() > 1 { 15.0 } else { 19.0 };
+        ui.painter().text(
+            rect.center() - vec2(0.0, 2.0),
+            Align2::CENTER_CENTER,
+            mark,
+            theme::semibold(size),
+            Color32::WHITE,
+        );
+        return;
+    }
     if !def.badge.is_empty() {
         icons::paint_file(ui.painter(), rect, FileIcon::Lang(def.badge), theme::icon());
         return;
@@ -301,6 +339,24 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
                 }
             }
         }
+        Some(Detected::NotInstalled) => {
+            if def.can_disable() {
+                let label = if enabled { "Disable" } else { "Enable" };
+                if widgets::button_sized(&mut b, ButtonKind::Secondary, label, None, 28.0)
+                    .on_hover_text("Show or hide it in this IDE")
+                    .clicked()
+                {
+                    cmds.push(Command::Plugin(PluginAction::Toggle(def.id.to_owned())));
+                }
+            }
+            if enabled {
+                run_menu(&mut b, def, cmds);
+            }
+            let kind = def
+                .shared()
+                .map_or("Library", |p| if p.service { "Service" } else { "Library" });
+            widgets::text(&mut b, kind, theme::semibold(12.0), theme::text_secondary());
+        }
         Some(Detected::Bundled) => {
             widgets::text(
                 &mut b,
@@ -320,6 +376,9 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
                 if widgets::button_sized(&mut b, kind, label, None, 28.0).clicked() {
                     cmds.push(Command::Plugin(PluginAction::Toggle(def.id.to_owned())));
                 }
+            }
+            if enabled {
+                run_menu(&mut b, def, cmds);
             }
             let (text, color) = if enabled {
                 ("Installed", theme::success())
@@ -360,6 +419,10 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
         theme::text_secondary(),
     );
     let (mut meta, mut color) = meta_line(def, status, enabled);
+    if view.is_used(def.id) {
+        meta = format!("Used in this project · {meta}");
+        color = theme::success();
+    }
     if let Some(daedalus_core::state::ServerPhase::Missing(why)) = lsp_phase(def, state)
         && why.starts_with("install failed")
     {
@@ -373,6 +436,28 @@ fn plugin_row(ui: &mut Ui, def: &'static PluginDef, state: &AppState, cmds: &mut
         theme::mono(11.5),
         color,
     );
+}
+
+/// "Run ▾" with a shared plugin's commands; each runs in a new Terminal
+/// tab in the project folder.
+fn run_menu(ui: &mut Ui, def: &PluginDef, cmds: &mut Vec<Command>) {
+    let Some(p) = def.shared().filter(|p| !p.tasks.is_empty()) else {
+        return;
+    };
+    ui.menu_button("Run ▾", |ui| {
+        for (n, t) in p.tasks.iter().enumerate() {
+            if ui
+                .button(&t.name)
+                .on_hover_text(format!("$ {}", t.run))
+                .clicked()
+            {
+                cmds.push(Command::Plugin(PluginAction::RunTask(def.id.to_owned(), n)));
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("Run one of its commands in the project folder");
 }
 
 /// The toolchain this plugin's install command needs, when it is missing.
@@ -405,6 +490,16 @@ fn meta_line(def: &PluginDef, status: Option<&Detected>, enabled: bool) -> (Stri
             }
             (s, theme::text_dim())
         }
+        Some(Detected::NotInstalled) => (
+            match def.shared() {
+                Some(p) if !p.home.is_empty() && !def.note.is_empty() => {
+                    format!("{} · {}", def.note, p.home)
+                }
+                Some(p) if !p.home.is_empty() => p.home.clone(),
+                _ => def.note.to_owned(),
+            },
+            theme::text_dim(),
+        ),
         Some(Detected::Missing) if def.install.is_empty() => {
             (format!("Not found · {}", def.note), theme::warning())
         }

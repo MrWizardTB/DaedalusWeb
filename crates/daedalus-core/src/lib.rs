@@ -7,7 +7,7 @@
 // Lower layers, under the same paths as inside this crate.
 pub use daedalus_lang::{
     buffer, diff, edition, file_ops, file_templates, index, intellisense, language, lexical,
-    ls_nav, more_languages, outline, project, servers, starters, syntax,
+    ls_nav, more_languages, outline, project, servers, shared_plugins, starters, syntax,
 };
 pub use daedalus_services::{
     config, dap, database, dev_tools, ls_server, lsp, mysql, new_project, run, server_registry,

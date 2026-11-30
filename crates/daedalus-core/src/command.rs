@@ -243,6 +243,8 @@ pub enum PluginAction {
     /// Type the install command into a new Terminal tab (not run).
     Install(String),
     CopyInstall(String),
+    /// Run a shared plugin's task (its index) in a new Terminal tab.
+    RunTask(String, usize),
 }
 
 /// Profiler tool window actions.
@@ -676,6 +678,8 @@ pub enum Command {
     /// Detect every plugin in the background (effect for the app layer).
     ScanPlugins,
     PluginsScanned(Vec<(String, crate::plugins::Detected)>),
+    /// Shared plugin ids the open project uses (sent after a scan).
+    PluginsUsed(Vec<String>),
     /// Build (if needed) and start the debug adapter (effect for the app).
     DebugStart {
         prep: Option<Launch>,

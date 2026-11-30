@@ -121,7 +121,10 @@ impl AppState {
             Ok(path) => {
                 self.welcome = false;
                 self.open_file(&path);
-                self.report(format!("{} scratch file: press F5 to run it", lang.label), false);
+                self.report(
+                    format!("{} scratch file: press F5 to run it", lang.label),
+                    false,
+                );
             }
             Err(e) => self.report(format!("Cannot create a scratch file: {e}"), true),
         }
@@ -134,7 +137,8 @@ mod tests {
 
     #[test]
     fn scratch_files_get_fresh_names_and_starter_code() {
-        let dir = std::env::temp_dir().join(format!("daedalus-scratch-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("daedalus-scratch-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let a = create_scratch(&dir, &SCRATCH_LANGS[0]).unwrap();
         let b = create_scratch(&dir, &SCRATCH_LANGS[0]).unwrap();

@@ -775,6 +775,7 @@ dependencies = [
 name = "daedalus-lang"
 version = "3.1.0"
 dependencies = [
+ "daedalus-plugins",
  "ropey",
  "serde",
  "serde_json",
@@ -796,6 +797,14 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "daedalus-plugins"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]

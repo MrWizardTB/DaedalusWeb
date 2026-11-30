@@ -130,7 +130,9 @@ impl Language {
             "vue" => Self::Vue,
             "svelte" => Self::Svelte,
             _ => crate::more_languages::by_file(name, &ext)
-                .map_or(Self::PlainText, |i| Self::Extra(i as u8)),
+                .map(|i| Self::Extra(i as u8))
+                .or_else(|| crate::shared_plugins::language_for(name))
+                .unwrap_or(Self::PlainText),
         }
     }
 
