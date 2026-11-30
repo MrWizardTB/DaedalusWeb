@@ -174,12 +174,16 @@ impl DaedalusApp {
         };
         // `DAEDALUS_RUN=1`: start the run configuration once the project is open.
         let run_now = std::env::var_os("DAEDALUS_RUN").is_some();
-        let path = std::path::PathBuf::from(arg);
+        // `file:line` (1-based) opens the file at that line.
+        let (path, line) = split_line(std::path::PathBuf::from(arg));
         let path = path.canonicalize().unwrap_or(path);
         if path.is_file() {
             let root = daedalus_core::project::find_root(&path);
             self.bus.push(Command::OpenProject(root));
-            self.bus.push(Command::OpenFile(path));
+            self.bus.push(match line {
+                Some(line) => Command::OpenFileAt { path, line },
+                None => Command::OpenFile(path),
+            });
         } else {
             self.bus.push(Command::OpenProject(path));
         }
@@ -1151,4 +1155,36 @@ fn forced_size_from_env() -> Option<egui::Vec2> {
     let v = std::env::var("DAEDALUS_WINDOW_SIZE").ok()?;
     let (w, h) = v.split_once('x')?;
     Some(egui::vec2(w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
+/// `src/main.rs:42` → (`src/main.rs`, zero-based line 41), when no file is
+/// literally named with the suffix.
+fn split_line(arg: std::path::PathBuf) -> (std::path::PathBuf, Option<usize>) {
+    if arg.exists() {
+        return (arg, None);
+    }
+    let text = arg.to_string_lossy();
+    if let Some((file, n)) = text.rsplit_once(':')
+        && let Ok(n) = n.parse::<usize>()
+        && n > 0
+    {
+        return (std::path::PathBuf::from(file), Some(n - 1));
+    }
+    (arg, None)
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::split_line;
+    use std::path::PathBuf;
+
+    #[test]
+    fn file_colon_line() {
+        assert_eq!(
+            split_line(PathBuf::from("/nope/a.rs:42")),
+            (PathBuf::from("/nope/a.rs"), Some(41))
+        );
+        assert_eq!(split_line(PathBuf::from("/nope/a.rs:x")).1, None);
+        assert_eq!(split_line(PathBuf::from("/nope/a.rs:0")).1, None);
+    }
 }
