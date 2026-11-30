@@ -200,6 +200,431 @@ pub fn occurrences(text: &str, word: &str, limit: usize) -> Vec<(usize, usize, u
     out
 }
 
+/// Languages where a name is plain text, not code (no scopes, strings
+/// or comments to skip): whole-word matching is right there.
+fn is_text_like(language: Language) -> bool {
+    matches!(
+        language.display_name(),
+        "Markdown"
+            | "TOML"
+            | "JSON"
+            | "YAML"
+            | "XML"
+            | "Plain text"
+            | "HTML"
+            | "CSS"
+            | "SCSS"
+            | "Less"
+    )
+}
+
+/// Whether `node` is (inside) a string or a comment, stopping at an
+/// interpolation (`${x}`, `#{x}`, `{x}` in f-strings), which is code.
+fn in_string_or_comment(node: tree_sitter::Node<'_>) -> bool {
+    let mut n = Some(node);
+    while let Some(x) = n {
+        let k = x.kind();
+        if k.contains("interpolation") || k.contains("substitution") {
+            return false;
+        }
+        if k.contains("comment")
+            || k.contains("string")
+            || k.contains("heredoc")
+            || k == "char_literal"
+        {
+            return true;
+        }
+        n = x.parent();
+    }
+    false
+}
+
+/// UTF-16 column of a tree-sitter (row, byte column) point.
+fn point_col(lines: &[&str], p: tree_sitter::Point) -> usize {
+    let l = lines.get(p.row).copied().unwrap_or("");
+    let b = p.column.min(l.len());
+    let b = (0..=b).rev().find(|i| l.is_char_boundary(*i)).unwrap_or(0);
+    utf16_len(&l[..b])
+}
+
+/// Byte offset of (`line`, UTF-16 `character`) in `text`.
+fn byte_at(text: &str, line: usize, character: usize) -> Option<usize> {
+    let mut offset = 0;
+    for (n, l) in text.split_inclusive('\n').enumerate() {
+        if n == line {
+            let mut units = 0;
+            for (i, c) in l.char_indices() {
+                if units >= character || c == '\n' || c == '\r' {
+                    return Some(offset + i);
+                }
+                units += c.len_utf16();
+            }
+            return Some(offset + l.len());
+        }
+        offset += l.len();
+    }
+    None
+}
+
+/// Uses of `word` that are code, not text inside a string or comment, as
+/// (line, UTF-16 start, end); only inside `within` (a byte range) when
+/// given. Without a grammar, every whole-word match.
+pub fn code_occurrences(
+    language: Language,
+    text: &str,
+    word: &str,
+    limit: usize,
+    within: Option<std::ops::Range<usize>>,
+) -> Vec<(usize, usize, usize)> {
+    let mut buffer = TextBuffer::from_text(text);
+    let tree = if is_text_like(language) {
+        None
+    } else {
+        Syntax::new(language, &mut buffer).and_then(|s| s.tree().cloned())
+    };
+    let Some(tree) = tree else {
+        let all = occurrences(text, word, limit);
+        return match within {
+            None => all,
+            Some(r) => {
+                // Lines fully decide here: map the range to lines.
+                let first = text[..r.start.min(text.len())].matches('\n').count();
+                let last = text[..r.end.min(text.len())].matches('\n').count();
+                all.into_iter()
+                    .filter(|(l, ..)| (first..=last).contains(l))
+                    .collect()
+            }
+        };
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let local = within.is_some();
+    let range = within.unwrap_or(0..text.len());
+    let mut out = Vec::new();
+    let mut cursor = tree.walk();
+    'walk: loop {
+        let node = cursor.node();
+        let overlaps = node.end_byte() > range.start && node.start_byte() < range.end;
+        let atom = is_atom(node)
+            && text.get(node.start_byte()..node.end_byte()) == Some(word)
+            && !(local && is_member_name(node));
+        if overlaps && (node.child_count() == 0 || atom) {
+            if atom && !in_string_or_comment(node) {
+                let s = node.start_position();
+                let e = node.end_position();
+                out.push((s.row, point_col(&lines, s), point_col(&lines, e)));
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        } else if overlaps && !in_skippable(node) && cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                continue 'walk;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    out
+}
+
+/// `node` names a member after a `.` / `->` (`self.total`, `p->x`):
+/// never the local variable of the same name.
+fn is_member_name(node: tree_sitter::Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let k = parent.kind();
+    let access = k.contains("attribute")
+        || k.contains("member")
+        || k.contains("field_expression")
+        || k.contains("field_access")
+        || k.contains("selector")
+        || k.contains("navigation")
+        || k.contains("property_access");
+    access && parent.child(0).is_some_and(|first| first.id() != node.id())
+}
+
+/// A name as one unit: a leaf, or PHP's `$name` (`$` plus a name).
+fn is_atom(node: tree_sitter::Node<'_>) -> bool {
+    node.child_count() == 0 || node.kind() == "variable_name"
+}
+
+/// Comments are leaves or hold no code: no need to walk into them.
+fn in_skippable(node: tree_sitter::Node<'_>) -> bool {
+    node.kind().contains("comment")
+}
+
+/// A function-like node: a scope for its parameters and locals.
+fn is_function(kind: &str) -> bool {
+    let k = kind;
+    (k.contains("function")
+        || k.contains("method")
+        || k.contains("lambda")
+        || k.contains("closure")
+        || k.contains("constructor")
+        || k == "func_literal"
+        || k == "block_argument"
+        || k == "do_block")
+        && !k.contains("call")
+        && !k.contains("type")
+        && !k.contains("signature")
+        && !k.contains("modifier")
+        && !k.contains("reference")
+        && !k.contains("invocation")
+        && !k.contains("parameter")
+        && !k.contains("arguments")
+        && !k.ends_with("_name")
+}
+
+/// Node kinds that bind a name in the enclosing function.
+fn is_binder(kind: &str) -> bool {
+    [
+        "parameter",
+        "let_declaration",
+        "variable_declarator",
+        "short_var_declaration",
+        "var_spec",
+        "local_variable_declaration",
+        "variable_declaration",
+        "assignment",
+        "for_statement",
+        "for_in_clause",
+        "for_in_statement",
+        "for_expression",
+        "catch",
+        "with_item",
+        "init_declarator",
+        "property_declaration",
+        "local_declaration",
+        "match_arm",
+        "if_let",
+        "let_condition",
+        "binding",
+    ]
+    .iter()
+    .any(|b| kind.contains(b))
+}
+
+/// Whether `leaf` (an identifier) is the name a binder introduces, not
+/// a type, a default value or something used on the right-hand side.
+fn binds(leaf: tree_sitter::Node<'_>, scope: tree_sitter::Node<'_>) -> bool {
+    if !matches!(
+        leaf.kind(),
+        "identifier" | "simple_identifier" | "name" | "variable_name"
+    ) {
+        return false;
+    }
+    let contains = |outer: Option<tree_sitter::Node<'_>>| {
+        outer
+            .is_some_and(|o| o.start_byte() <= leaf.start_byte() && leaf.end_byte() <= o.end_byte())
+    };
+    let mut n = leaf.parent();
+    for _ in 0..4 {
+        let Some(x) = n else { return false };
+        if x.id() == scope.id() {
+            return false;
+        }
+        let k = x.kind();
+        if is_binder(k) {
+            // Assignments and loops bind only their left side.
+            if k.contains("assignment") || k.contains("for") || k.contains("with") {
+                return contains(x.child_by_field_name("left"))
+                    || contains(x.child_by_field_name("pattern"))
+                    || contains(x.child_by_field_name("alias"));
+            }
+            for f in [
+                "type",
+                "value",
+                "default_value",
+                "body",
+                "right",
+                "condition",
+            ] {
+                if contains(x.child_by_field_name(f)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if is_function(k) || k.contains("call") || k.contains("block") || k.contains("body") {
+            return false;
+        }
+        n = x.parent();
+    }
+    false
+}
+
+/// The node spelled like `word`: `n` itself, or the `$name` around it.
+fn spelled_node<'t>(
+    n: tree_sitter::Node<'t>,
+    text: &str,
+    word: &str,
+) -> Option<tree_sitter::Node<'t>> {
+    let mut n = Some(n);
+    for _ in 0..3 {
+        let x = n?;
+        if text.get(x.start_byte()..x.end_byte()) == Some(word) {
+            return Some(x);
+        }
+        n = x.parent();
+    }
+    None
+}
+
+/// When the name at (`line`, UTF-16 `character`) is a parameter or local
+/// of an enclosing function: that function's byte range, and where the
+/// name is first bound (line, UTF-16 column).
+pub fn local_scope(
+    language: Language,
+    text: &str,
+    line: usize,
+    character: usize,
+) -> Option<(std::ops::Range<usize>, (usize, usize))> {
+    if is_text_like(language) {
+        return None;
+    }
+    let (word, ..) = word_at(text, line, character)?;
+    let at = byte_at(text, line, character)?;
+    let mut buffer = TextBuffer::from_text(text);
+    let syntax = Syntax::new(language, &mut buffer)?;
+    let tree = syntax.tree()?;
+    let lines: Vec<&str> = text.lines().collect();
+    let root = tree.root_node();
+    let leaf = root
+        .descendant_for_byte_range(at, at)
+        .and_then(|n| spelled_node(n, text, &word))
+        .or_else(|| {
+            let b = at.saturating_sub(1);
+            root.descendant_for_byte_range(b, b)
+                .and_then(|n| spelled_node(n, text, &word))
+        })?;
+    let mut f = leaf.parent();
+    while let Some(scope) = f {
+        if is_function(scope.kind()) {
+            // The first binding of the name inside this function.
+            let mut cursor = scope.walk();
+            let mut found = None;
+            'walk: loop {
+                let n = cursor.node();
+                let spelled = text.get(n.start_byte()..n.end_byte()) == Some(word.as_str());
+                if is_atom(n) && spelled && binds(n, scope) {
+                    found = Some(n);
+                    break;
+                }
+                if !is_atom(n) && cursor.goto_first_child() {
+                    continue;
+                }
+                loop {
+                    if cursor.node().id() == scope.id() {
+                        break 'walk;
+                    }
+                    if cursor.goto_next_sibling() {
+                        continue 'walk;
+                    }
+                    if !cursor.goto_parent() {
+                        break 'walk;
+                    }
+                }
+            }
+            if let Some(b) = found {
+                let p = b.start_position();
+                return Some((
+                    scope.start_byte()..scope.end_byte(),
+                    (p.row, point_col(&lines, p)),
+                ));
+            }
+        }
+        f = scope.parent();
+    }
+    None
+}
+
+/// The documentation written just above the declaration on `line`:
+/// `///`, `//`, `#`, `--` comment lines or a `/** … */` block (markers
+/// stripped), skipping attributes and decorators in between; else a
+/// Python docstring on the lines below.
+pub fn doc_comment(text: &str, line: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = line;
+    let mut in_block = false;
+    while i > 0 {
+        i -= 1;
+        let t = lines.get(i).map_or("", |l| l.trim());
+        if !in_block && (t.starts_with("#[") || t.starts_with('@')) {
+            continue;
+        }
+        if !in_block && t.ends_with("*/") {
+            in_block = true;
+        }
+        let body = if in_block {
+            let b = t
+                .trim_start_matches("/**")
+                .trim_start_matches("/*")
+                .trim_end_matches("*/")
+                .trim_start_matches('*')
+                .trim()
+                .to_owned();
+            if t.starts_with("/*") {
+                out.push(b);
+                break;
+            }
+            b
+        } else if let Some(r) = ["///", "//!", "//", "--", "#"]
+            .iter()
+            .find_map(|m| t.strip_prefix(m))
+        {
+            r.trim().to_owned()
+        } else {
+            break;
+        };
+        out.push(body);
+        if out.len() > 40 {
+            break;
+        }
+    }
+    out.reverse();
+    while out.first().is_some_and(|l| l.is_empty()) {
+        out.remove(0);
+    }
+    if out.is_empty() {
+        return docstring(&lines, line);
+    }
+    out.join("\n").trim().to_owned()
+}
+
+/// Python: a docstring as the first statement of the body below `line`.
+fn docstring(lines: &[&str], line: usize) -> String {
+    let mut j = line + 1;
+    while lines.get(j).is_some_and(|l| l.trim().is_empty()) {
+        j += 1;
+    }
+    let first = lines.get(j).map_or("", |l| l.trim());
+    for q in ["\"\"\"", "'''"] {
+        let Some(rest) = first.strip_prefix(q) else {
+            continue;
+        };
+        if let Some(one) = rest.strip_suffix(q) {
+            return one.trim().to_owned();
+        }
+        let mut doc = vec![rest.trim().to_owned()];
+        for l in lines.iter().skip(j + 1).take(40) {
+            let t = l.trim();
+            if let Some(end) = t.strip_suffix(q) {
+                doc.push(end.trim().to_owned());
+                break;
+            }
+            doc.push(t.to_owned());
+        }
+        return doc.join("\n").trim().to_owned();
+    }
+    String::new()
+}
+
 /// The call the caret at (`line`, UTF-16 `character`) is inside: the
 /// called name, the index of the argument the caret is in, and whether it
 /// is a method call (`x.name(` or `x->name(`). Looks back at most 4 KB;
@@ -556,5 +981,145 @@ mod tests {
         );
         assert!(param_ranges("carve()").is_empty());
         assert_eq!(param_ranges("cut(a, b…").len(), 2);
+    }
+
+    #[test]
+    fn code_only_uses_and_local_scopes() {
+        if !crate::syntax::has_grammar(Language::Rust) {
+            return;
+        }
+        let t = "fn f() {\n    let maze = 1; // maze\n    let s = \"maze\";\n    maze\n}\n";
+        let hits = code_occurrences(Language::Rust, t, "maze", 100, None);
+        assert_eq!(hits, vec![(1, 8, 12), (3, 4, 8)]);
+
+        let t = "fn a(x: i32) -> i32 {\n    x + 1\n}\nfn b() {\n    let x = 2;\n    x\n}\n";
+        // `x` in `b` is b's own local: its range is b only.
+        let (range, decl) = local_scope(Language::Rust, t, 5, 4).expect("local");
+        assert_eq!(decl, (4, 8));
+        let in_b = code_occurrences(Language::Rust, t, "x", 100, Some(range));
+        assert_eq!(in_b, vec![(4, 8, 9), (5, 4, 5)]);
+        // A parameter is local to its function too.
+        let (range, decl) = local_scope(Language::Rust, t, 1, 4).expect("parameter");
+        assert_eq!(decl, (0, 5));
+        assert_eq!(
+            code_occurrences(Language::Rust, t, "x", 100, Some(range)).len(),
+            2
+        );
+        // A type in a parameter list is not a local; a function name neither.
+        let t = "struct Maze;\nfn c(m: Maze) -> Maze { m }\n";
+        assert!(local_scope(Language::Rust, t, 1, 9).is_none());
+        assert!(local_scope(Language::Rust, t, 1, 3).is_none());
+    }
+
+    #[test]
+    fn doc_comments_above_and_docstrings_below() {
+        let t = "/// Carve the rooms.\n/// Returns how many.\n#[inline]\npub fn carve() {}\n";
+        assert_eq!(doc_comment(t, 3), "Carve the rooms.\nReturns how many.");
+        let t = "/**\n * A maze.\n */\nclass Maze {}\n";
+        assert_eq!(doc_comment(t, 3), "A maze.");
+        let t = "def carve(n):\n    \"\"\"Carve n rooms.\"\"\"\n    pass\n";
+        assert_eq!(doc_comment(t, 0), "Carve n rooms.");
+        assert_eq!(doc_comment("x = 1\nfn f() {}\n", 1), "");
+    }
+
+    #[test]
+    fn locals_in_every_language_with_a_grammar() {
+        let _all = crate::edition::all_languages();
+        // (language, text, caret line, column, where the local is bound)
+        type Case<'a> = (Language, &'a str, usize, usize, (usize, usize));
+        let cases: &[Case<'_>] = &[
+            (
+                Language::Python,
+                "def f(n):\n    total = n + 1\n    return total\n",
+                2,
+                12,
+                (1, 4),
+            ),
+            (Language::Python, "def f(n):\n    return n\n", 1, 11, (0, 6)),
+            (
+                Language::Python,
+                "def f(self):\n    total = 1\n    self.total = total\n",
+                2,
+                17,
+                (1, 4),
+            ),
+            (
+                Language::Go,
+                "package m\nfunc f(n int) int {\n\ttotal := n + 1\n\treturn total\n}\n",
+                3,
+                8,
+                (2, 1),
+            ),
+            (
+                Language::Java,
+                "class A {\n  int f(int n) {\n    int total = n + 1;\n    return total;\n  }\n}\n",
+                3,
+                11,
+                (2, 8),
+            ),
+            (
+                Language::JavaScript,
+                "function f(n) {\n  const total = n + 1;\n  return total;\n}\n",
+                2,
+                9,
+                (1, 8),
+            ),
+            (
+                Language::TypeScript,
+                "function f(n: number) {\n  let total = n + 1;\n  return total;\n}\n",
+                2,
+                9,
+                (1, 6),
+            ),
+            (
+                Language::C,
+                "int f(int n) {\n  int total = n + 1;\n  return total;\n}\n",
+                2,
+                9,
+                (1, 6),
+            ),
+            (
+                Language::Cpp,
+                "int f(int n) {\n  auto total = n + 1;\n  return total;\n}\n",
+                2,
+                9,
+                (1, 7),
+            ),
+            (
+                Language::Kotlin,
+                "fun f(n: Int): Int {\n    val total = n + 1\n    return total\n}\n",
+                2,
+                11,
+                (1, 8),
+            ),
+            (
+                Language::from_path(std::path::Path::new("a.php")),
+                "<?php\nfunction f($n) {\n  $total = $n + 1;\n  return $total;\n}\n",
+                3,
+                10,
+                (2, 2),
+            ),
+        ];
+        for (lang, text, line, col, want) in cases {
+            if !crate::syntax::has_grammar(*lang) {
+                continue;
+            }
+            let got = local_scope(*lang, text, *line, *col).map(|(_, d)| d);
+            assert_eq!(got, Some(*want), "{lang:?}: {text}");
+            // `self.total` is a field: a local rename leaves it alone.
+            if text.contains("self.total") {
+                let (range, _) = local_scope(*lang, text, *line, *col).unwrap();
+                let uses = code_occurrences(*lang, text, "total", 100, Some(range));
+                assert_eq!(uses, vec![(1, 4, 9), (2, 17, 22)], "{lang:?}");
+            }
+            // A use in a string is never a use.
+            let (word, ..) = word_at(text, *line, *col).unwrap();
+            let quoted = format!("{text}\nx = \"{word}\"\n");
+            let all = code_occurrences(*lang, &quoted, &word, 100, None);
+            assert!(
+                all.iter().all(|(l, ..)| *l < text.lines().count()),
+                "{lang:?}: {all:?}"
+            );
+        }
     }
 }

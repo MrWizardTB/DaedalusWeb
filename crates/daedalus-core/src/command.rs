@@ -341,7 +341,7 @@ pub enum InsightAction {
     GotoDefinition(Option<usize>),
     /// Ctrl+P: parameter info for the call around the caret.
     ParameterInfo,
-    /// Alt+F7: every use of the name under the caret, in the Usages window.
+    /// Alt+F7 (Alt+Shift+7 on Linux): every use of the name under the caret, in the Usages window.
     FindUsages,
     /// Usages window: open this result (index into the list).
     OpenUsage(usize),

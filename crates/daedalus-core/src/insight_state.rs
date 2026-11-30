@@ -382,7 +382,7 @@ impl AppState {
         });
     }
 
-    /// Alt+F7: list every use of the name at the caret.
+    /// Alt+F7 (Alt+Shift+7 on Linux): list every use of the name at the caret.
     fn find_usages(&mut self) {
         let Some(idx) = self.active_tab().map(|t| t.buffer.cursor()) else {
             return;

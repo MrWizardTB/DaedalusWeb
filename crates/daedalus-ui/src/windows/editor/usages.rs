@@ -1,4 +1,4 @@
-//! Find Usages (Alt+F7) results and the Rename Symbol dialog (Shift+F6 in
+//! Find Usages (Alt+F7; Alt+Shift+7 on Linux) results and the Rename Symbol dialog (Shift+F6 in
 //! the editor). Both come from the language server of the active file:
 //! Daedalus Basic by default, or the server picked in Settings.
 

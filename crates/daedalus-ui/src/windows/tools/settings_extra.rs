@@ -37,7 +37,7 @@ pub fn language_servers_page(ui: &mut Ui, draft: &Config, bus: &mut CommandBus) 
     ui.add(
         egui::Label::new(
             RichText::new(
-                "Each language uses Daedalus Basic, built in and needing no downloads. To use a server you installed yourself, pick it below.",
+                "Each language uses the best server it can start safely: a server you installed that only reads your files (marked automatic), else Daedalus Basic, built in. Servers that build or run your project, such as rust-analyzer or jdtls, start only when you pick them below.",
             )
             .font(theme::ui_font(13.0))
             .color(theme::text()),
@@ -98,7 +98,7 @@ fn language_card(ui: &mut Ui, row: &Row, draft: &Config, bus: &mut CommandBus) {
             });
             ui.add_space(4.0);
             if ui
-                .radio(preferred.is_none(), "Default (Daedalus Basic)")
+                .radio(preferred.is_none(), "Default (automatic)")
                 .clicked()
             {
                 bus.push(Command::SetPreferredServer {
@@ -133,6 +133,14 @@ fn server_row(
             Some(_) if in_use == Some(s.exe) => badge(ui, "in use", theme::success()),
             Some(_) => badge(ui, "installed", theme::text_secondary()),
             None => badge(ui, "not installed", theme::text_dim()),
+        };
+        if s.automatic {
+            badge(ui, "automatic", theme::accent())
+                .on_hover_text("Only reads your files: used without being picked when installed");
+        } else if !builtin {
+            badge(ui, "when picked", theme::text_dim()).on_hover_text(
+                "Builds or runs project code, or downloads schemas: starts only when you pick it",
+            );
         }
         // Leave room for the homepage link.
         let link_w = if s.homepage.is_empty() { 0.0 } else { 70.0 };
@@ -162,14 +170,15 @@ fn server_row(
     });
 }
 
-fn badge(ui: &mut Ui, text: &str, color: egui::Color32) {
+fn badge(ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response {
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.6)))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| {
             ui.label(RichText::new(text).font(theme::ui_font(11.0)).color(color));
-        });
+        })
+        .response
 }
 
 /// `path` cut in the middle ("~/…/bin/tsc") so the program name stays.

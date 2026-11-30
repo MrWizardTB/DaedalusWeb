@@ -627,8 +627,12 @@ pub fn detect(def: &PluginDef) -> Detected {
     };
     match def.probe {
         Probe::Bundled => Detected::Bundled,
-        Probe::Lsp(lang) => crate::lsp::find_server(lang)
-            .map(|s| found(s.program))
+        // The language's own servers, never the bundled Daedalus Basic
+        // (it would show as "installed" at the IDE's own path).
+        Probe::Lsp(lang) => crate::lsp::candidates(lang)
+            .iter()
+            .find_map(crate::lsp::locate_candidate)
+            .map(found)
             .unwrap_or(Detected::Missing),
         Probe::Adapter(kind) => crate::dap::find_adapter(kind)
             .map(|(p, _)| found(p))

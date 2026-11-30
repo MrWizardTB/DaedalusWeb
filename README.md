@@ -31,7 +31,7 @@ right-click the app › *Open* the first time. `SHA256SUMS.txt` lists the checks
 
 - **Built-in language server.** `daedalus-ls` ships next to the IDE and serves every language of this edition
   (HTML, CSS, SCSS, Less, JavaScript, TypeScript, Vue, Svelte, JSON, Markdown). It provides outline, folding, completion, go to definition, hover, find
-  references, project-wide rename, parameter info, highlights of every use of a name, Go to Symbol, syntax errors and TODO/FIXME hints. If you installed your own server, it
+  references, scope-aware rename, parameter info, highlights of every use of a name, Go to Symbol, completion of the project's functions with signatures, doc comments on hover, syntax errors and TODO/FIXME hints. If you installed your own server, it
   is found on PATH and can be picked in *Settings › Language Servers*.
 - **Edition only.** Only this edition's languages and grammars are compiled in.
 - **Run anything.** `Shift+F10` runs the project's configuration, detected from its build files and

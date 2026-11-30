@@ -273,7 +273,7 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     });
     ui.add_space(24.0);
 
-    let cards_h = 104.0;
+    let cards_h = 116.0;
     let entries: Vec<&RecentEntry> = state.welcome_ui.visible().collect();
     if open_first && let Some(e) = entries.first() {
         bus.push(Command::OpenProject(e.path.clone()));
@@ -343,10 +343,14 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         tip_card(ui, second, "Language Servers", |ui| {
             tip_text(
                 ui,
-                &[(
-                    "Daedalus Basic serves every language, with nothing to download.",
-                    false,
-                )],
+                &[
+                    (
+                        "Daedalus Basic serves every language. Servers you installed that only read your files are used automatically. Press ",
+                        false,
+                    ),
+                    (find_usages_key(), true),
+                    (" on a name to see its usages.", false),
+                ],
             );
             if widgets::link(ui, "Configure language servers").clicked() {
                 bus.push(Command::ShowSettingsPage(SettingsPage::LanguageServers));
@@ -356,6 +360,15 @@ fn right_column(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 }
 
 /// One wrapped paragraph; `true` parts are drawn as keys.
+/// The Find Usages shortcut as the menus show it.
+fn find_usages_key() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "Alt+Shift+7"
+    } else {
+        "Alt+F7"
+    }
+}
+
 fn tip_text(ui: &mut Ui, parts: &[(&str, bool)]) {
     let mut job = egui::text::LayoutJob::default();
     for (text, key) in parts {

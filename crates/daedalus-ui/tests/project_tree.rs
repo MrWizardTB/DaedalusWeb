@@ -80,6 +80,19 @@ impl Harness {
             .center()
     }
 
+    fn click_at(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p)]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        self.settle();
+    }
+
     fn click_with(&mut self, label: &str, button: PointerButton) {
         let p = self.find(label);
         self.frame(vec![Event::PointerMoved(p)]);
@@ -296,8 +309,15 @@ fn settings_pages_for_servers_and_templates() {
             assert!(!h.exact(server), "{server}");
         }
     }
-    // Choose the bundled server for the first language, then OK.
-    h.click("Daedalus Basic");
+    // Choose the bundled server for the first language, then OK. The
+    // first match: later cards may be scrolled out of the dialog.
+    let first = h
+        .texts
+        .iter()
+        .find(|(_, t)| t == "Daedalus Basic")
+        .map(|(r, _)| r.center())
+        .expect("a Daedalus Basic option");
+    h.click_at(first);
     let draft = h.state.settings.draft.as_ref().unwrap();
     assert!(draft.lsp.preferred.values().any(|v| v == "daedalus-ls"));
     h.click("OK");

@@ -143,13 +143,18 @@ files).
 the bundled `daedalus-ls` (next to the IDE as `daedalus-<edition>-ls`):
 outline, folding, completion, go to definition, hover, find references,
 rename across the project, parameter info, highlights of every use of a
-name, Go to Symbol across the project, syntax errors from the tree-sitter parser and
+name, Go to Symbol across the project, completion of the project's
+functions and types with their signatures (members after `.`), doc
+comments on hover, syntax errors from the tree-sitter parser and
 TODO/FIXME hints. It needs nothing installed and downloads nothing.
 
-**Your own servers.** A server you installed yourself (rust-analyzer,
-jdtls, basedpyright, gopls…) is found on PATH or in the usual toolchain
-folders (`~/.cargo/bin`, `~/go/bin`, nvm, n, bun) and used when you pick it
-in Settings › Language Servers. Servers inside the project
+**Your own servers.** A server you installed yourself is found on PATH or
+in the usual toolchain folders (`~/.cargo/bin`, `~/go/bin`, nvm, n, bun).
+Servers that only read your files (clangd, tsgo, marksman, the HTML and
+CSS servers…) are used automatically, marked *automatic* in Settings ›
+Language Servers. Servers that build or run your project (rust-analyzer,
+jdtls, gopls…), run its Python, or download schemas start only when you
+pick them there. Servers inside the project
 (`node_modules/.bin`) are never started.
 
 The IDE does not read your shell's `.bashrc`: started from a desktop
@@ -183,8 +188,11 @@ with reasons, in both `deny.toml` and `.cargo/audit.toml`.
   it selected.
 * Ctrl+P parameter info, mouse hover for documentation, Ctrl+B or
   Ctrl+click to go to the declaration.
-* Alt+F7 (Code › Find Usages) lists every use of the name at the caret
-  in the Usages window, grouped by file; click a line to open it.
+* Alt+F7 (Code › Find Usages; Alt+Shift+7 on Linux, where desktops take
+  Alt+F7) lists every use of the name at the caret in the Usages window,
+  grouped by file; click a line to open it. Uses inside strings and
+  comments are left out, and a local variable or parameter only counts
+  inside its own function.
 * Shift+F6 in the editor (Code › Rename Symbol…) renames the name at the
   caret across the project. Open files are changed in place (one undo
   step each); other files are rewritten on disk. A file that changed

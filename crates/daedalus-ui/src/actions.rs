@@ -64,6 +64,18 @@ fn window(label: &'static str, w: WindowId, shortcut: Option<KeyboardShortcut>) 
     act(label, Command::ShowWindow(w), shortcut)
 }
 
+/// Find Usages: Alt+F7, except on Linux, where desktops (Xfce, GNOME,
+/// KDE) take Alt+F7 to move windows: Alt+Shift+7 there, as JetBrains'
+/// XWin keymap does. The editor also matches the physical 7 key, so it
+/// works on layouts where Shift+7 types `/` or `&`.
+pub fn find_usages_key() -> Option<KeyboardShortcut> {
+    if cfg!(target_os = "linux") {
+        ks(or(ALT, SHIFT), Key::Num7)
+    } else {
+        ks(ALT, Key::F7)
+    }
+}
+
 /// Default shortcut for opening a window.
 pub fn window_shortcut(w: WindowId) -> Option<KeyboardShortcut> {
     use WindowId::*;
@@ -284,7 +296,7 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                 act(
                     "Find Usages",
                     Command::Insight(InsightAction::FindUsages),
-                    ks(ALT, Key::F7),
+                    find_usages_key(),
                 ),
                 hinted(
                     "Rename Symbol…",

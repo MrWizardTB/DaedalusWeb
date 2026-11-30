@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -50,7 +52,15 @@ pub struct Server {
     shut_down: bool,
     /// Exit code once `exit` arrived.
     exit: Option<i32>,
+    /// The project's declarations for completion: family, when, list.
+    decl_cache: Option<(Language, Instant, ProjectDecls)>,
 }
+
+/// Every declaration of the project with its file's URI.
+type ProjectDecls = Arc<Vec<(String, ls_nav::Decl)>>;
+
+/// How long completion reuses the project's declarations.
+const DECL_CACHE_TTL: Duration = Duration::from_secs(4);
 
 impl Server {
     pub fn new() -> Self {
@@ -251,6 +261,18 @@ impl Server {
         out
     }
 
+    /// The text of an open document, else the file on disk.
+    fn text_of(&self, uri: &str) -> Option<String> {
+        if let Some(d) = self.docs.get(uri) {
+            return Some(d.text.clone());
+        }
+        let path = uri_to_path(uri)?;
+        if std::fs::metadata(&path).ok()?.len() > MAX_DOC as u64 {
+            return None;
+        }
+        std::fs::read_to_string(path).ok()
+    }
+
     fn uri_of(params: &Value) -> String {
         params
             .pointer("/textDocument/uri")
@@ -282,6 +304,12 @@ impl Server {
     }
 
     fn definition(&mut self, params: &Value) -> Value {
+        if let Some((doc, word, line, start, _)) = self.word(params)
+            && let Some((_, (l, c))) = ls_nav::local_scope(doc.language, &doc.text, line, start)
+        {
+            let uri = Self::uri_of(params);
+            return json!([location(&uri, l, c, c + ls_nav::utf16_len(&word))]);
+        }
         let list: Vec<Value> = self
             .find_decls(params)
             .into_iter()
@@ -291,6 +319,18 @@ impl Server {
     }
 
     fn hover(&mut self, params: &Value) -> Value {
+        if let Some((doc, _, line, start, _)) = self.word(params)
+            && let Some((_, (l, _))) = ls_nav::local_scope(doc.language, &doc.text, line, start)
+        {
+            let lang = doc.language.display_name().to_lowercase();
+            let decl = doc.text.lines().nth(l).unwrap_or("").trim();
+            return json!({
+                "contents": {
+                    "kind": "markdown",
+                    "value": format!("```{lang}\n{decl}\n```\n\nlocal · line {}", l + 1),
+                }
+            });
+        }
         let Some((first_uri, d)) = self.find_decls(params).into_iter().next() else {
             return Value::Null;
         };
@@ -311,10 +351,16 @@ impl Server {
         let file = uri_to_path(&first_uri)
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
+        let docs = self
+            .text_of(&first_uri)
+            .map(|t| ls_nav::doc_comment(&t, d.line))
+            .filter(|d| !d.is_empty())
+            .map(|d| format!("{d}\n\n"))
+            .unwrap_or_default();
         json!({
             "contents": {
                 "kind": "markdown",
-                "value": format!("```{lang}\n{sig}\n```\n\n{kind} · {file}:{}", d.line + 1),
+                "value": format!("```{lang}\n{sig}\n```\n\n{docs}{kind} · {file}:{}", d.line + 1),
             }
         })
     }
@@ -322,14 +368,28 @@ impl Server {
     /// Whole-word occurrences of the word under the caret in every file
     /// of the family, as (uri, line, start, end).
     fn occurrences(&mut self, params: &Value) -> Option<(String, Vec<Hit>)> {
-        let (doc, word, ..) = self.word(params)?;
+        let (doc, word, line, start, _) = self.word(params)?;
         if intellisense::keywords(doc.language).contains(&word.as_str()) {
             return None;
         }
-        let family = doc.language.server_family();
+        let language = doc.language;
+        // A parameter or local: only its function in this file.
+        if let Some((range, _)) = ls_nav::local_scope(language, &doc.text, line, start) {
+            let here = Self::uri_of(params);
+            let hits = ls_nav::code_occurrences(language, &doc.text, &word, MAX_HITS, Some(range))
+                .into_iter()
+                .map(|(l, s, e)| (here.clone(), l, s, e))
+                .collect();
+            return Some((word, hits));
+        }
         let mut out = Vec::new();
-        for (uri, _, text, _) in self.sources(family) {
-            for (l, s, e) in ls_nav::occurrences(&text, &word, MAX_HITS - out.len()) {
+        for (uri, lang, text, _) in self.sources(language.server_family()) {
+            // Parse only files that mention the name at all.
+            if !text.contains(word.as_str()) {
+                continue;
+            }
+            let left = MAX_HITS - out.len();
+            for (l, s, e) in ls_nav::code_occurrences(lang, &text, &word, left, None) {
                 out.push((uri.clone(), l, s, e));
             }
             if out.len() >= MAX_HITS {
@@ -469,8 +529,16 @@ impl Server {
         if intellisense::keywords(doc.language).contains(&word.as_str()) {
             return json!([]);
         }
+        let pos = |k: &str| {
+            params
+                .pointer(&format!("/position/{k}"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        };
+        let scope = ls_nav::local_scope(doc.language, &doc.text, pos("line"), pos("character"))
+            .map(|r| r.0);
         Value::Array(
-            ls_nav::occurrences(&doc.text, &word, 2000)
+            ls_nav::code_occurrences(doc.language, &doc.text, &word, 2000, scope)
                 .into_iter()
                 .map(|(l, s, e)| {
                     json!({
@@ -533,7 +601,29 @@ impl Server {
         Value::Array(out)
     }
 
-    fn completion(&self, params: &Value) -> Value {
+    /// Declarations of the project (cached for a few seconds, so typing
+    /// does not rescan the folder on every key).
+    fn project_decls(&mut self, family: Language) -> ProjectDecls {
+        if let Some((f, at, list)) = &self.decl_cache
+            && *f == family
+            && at.elapsed() < DECL_CACHE_TTL
+        {
+            return list.clone();
+        }
+        let mut list = Vec::new();
+        for (uri, _, _, decls) in self.sources(family) {
+            list.extend(decls.into_iter().map(|d| (uri.clone(), d)));
+        }
+        let list = Arc::new(list);
+        self.decl_cache = Some((family, Instant::now(), list.clone()));
+        list
+    }
+
+    /// Completion: after `.` / `->` / `::` the project's methods and fields
+    /// (the enclosing class's first after `self.` / `this.`); otherwise
+    /// words of the file, keywords and the project's declarations, each
+    /// with its signature.
+    fn completion(&mut self, params: &Value) -> Value {
         let Some(doc) = self.doc(params) else {
             return json!([]);
         };
@@ -545,24 +635,131 @@ impl Server {
             .pointer("/position/character")
             .and_then(Value::as_u64)
             .unwrap_or(0) as usize;
-        let typed = word_before(&doc.text, line, character);
-        let items: Vec<Value> = intellisense::local_items(
-            doc.language,
-            &doc.text,
+        let (language, text) = (doc.language, doc.text.clone());
+        let typed = word_before(&text, line, character);
+        let line_text = text.lines().nth(line).unwrap_or("");
+        let upto: String = {
+            let mut units = 0;
+            line_text
+                .chars()
+                .take_while(|c| {
+                    units += c.len_utf16();
+                    units <= character
+                })
+                .collect()
+        };
+        let before = upto[..upto.len() - typed.len().min(upto.len())].trim_end();
+        let member = before.ends_with('.') || before.ends_with("->") || before.ends_with("::");
+        if before.ends_with(':') && !before.ends_with("::") && typed.is_empty() {
+            return json!({"isIncomplete": false, "items": []});
+        }
+        let receiver: String = before
+            .trim_end_matches(['.', '-', '>', ':'])
+            .chars()
+            .rev()
+            .take_while(|c| intellisense::is_ident_char(*c))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let decls = self.project_decls(language.server_family());
+        let mut seen = std::collections::HashSet::new();
+        let mut items: Vec<Value> = Vec::new();
+        let decl_item = |d: &ls_nav::Decl, sort: &str| {
+            let kind = match d.kind {
+                MemberKind::Class => 7,
+                MemberKind::Function if member => 2,
+                MemberKind::Function => 3,
+                MemberKind::Field => 5,
+            };
+            json!({
+                "label": d.name,
+                "kind": kind,
+                "detail": d.detail,
+                "sortText": format!("{sort}{}", d.name),
+            })
+        };
+        if member {
+            // `self.` / `this.`: the class the caret is in comes first.
+            if matches!(receiver.as_str(), "self" | "this" | "Self" | "super") {
+                let members = self.members(params);
+                let class = members
+                    .iter()
+                    .filter(|m| m.kind == MemberKind::Class && m.line <= line && line <= m.end_line)
+                    .max_by_key(|m| m.depth);
+                if let Some(c) = class {
+                    for m in members.iter().filter(|m| {
+                        m.depth == c.depth + 1
+                            && m.line > c.line
+                            && m.end_line <= c.end_line
+                            && m.kind != MemberKind::Class
+                            && m.name.starts_with(typed.as_str())
+                    }) {
+                        if seen.insert(m.name.clone()) {
+                            let kind = if m.kind == MemberKind::Field { 5 } else { 2 };
+                            items.push(json!({
+                                "label": m.name,
+                                "kind": kind,
+                                "detail": m.detail,
+                                "sortText": format!("0{}", m.name),
+                            }));
+                        }
+                    }
+                }
+            }
+            for (_, d) in decls.iter() {
+                let wanted = match d.kind {
+                    MemberKind::Class => before.ends_with("::"),
+                    _ => true,
+                };
+                if wanted && d.name.starts_with(typed.as_str()) && seen.insert(d.name.clone()) {
+                    items.push(decl_item(d, "1"));
+                }
+                if items.len() >= 300 {
+                    break;
+                }
+            }
+            return json!({"isIncomplete": false, "items": items});
+        }
+        for (_, d) in decls.iter() {
+            if d.kind != MemberKind::Field
+                && !typed.is_empty()
+                && d.name.starts_with(typed.as_str())
+                && seen.insert(d.name.clone())
+            {
+                items.push(decl_item(d, "0"));
+            }
+            if items.len() >= 150 {
+                break;
+            }
+        }
+        let local = intellisense::local_items(
+            language,
+            &text,
             &typed,
             &crate::index::ProjectIndex::default(),
-        )
-        .into_iter()
-        .filter(|i| typed.is_empty() || i.label.starts_with(typed.as_str()))
-        .take(200)
-        .map(|i| {
-            json!({
-                "label": i.label,
-                "kind": lsp_kind(i.kind),
-                "detail": i.detail,
-            })
-        })
-        .collect();
+        );
+        for i in local
+            .into_iter()
+            .filter(|i| typed.is_empty() || i.label.starts_with(typed.as_str()))
+        {
+            if items.len() >= 300 {
+                break;
+            }
+            if seen.insert(i.label.clone()) {
+                let sort = if i.kind == ItemKind::Keyword {
+                    "2"
+                } else {
+                    "1"
+                };
+                items.push(json!({
+                    "label": i.label,
+                    "kind": lsp_kind(i.kind),
+                    "detail": i.detail,
+                    "sortText": format!("{sort}{}", i.label),
+                }));
+            }
+        }
         json!({"isIncomplete": false, "items": items})
     }
 }
@@ -573,7 +770,7 @@ fn initialize_result() -> Value {
             "textDocumentSync": {"openClose": true, "change": 1},
             "documentSymbolProvider": true,
             "foldingRangeProvider": true,
-            "completionProvider": {"resolveProvider": false},
+            "completionProvider": {"resolveProvider": false, "triggerCharacters": [".", ":"]},
             "definitionProvider": true,
             "hoverProvider": true,
             "referencesProvider": true,
@@ -1014,6 +1211,92 @@ mod tests {
         ));
         let diags = out[0]["params"]["diagnostics"].as_array().unwrap();
         assert!(diags.iter().any(|d| d["severity"] == 1), "{diags:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn smart_completion_hover_and_local_rename() {
+        if !crate::syntax::has_grammar(Language::Rust) {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("daedalus-ls-smart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("lib.rs"),
+            "/// Dig a tunnel.\npub fn carve(depth: usize) {}\n",
+        )
+        .unwrap();
+        let text = "struct Maze { width: usize }\nimpl Maze {\n    fn grow(&self) {\n        self.\n    }\n}\nfn main() {\n    let n = 1;\n    let m = n + n; // n\n    car\n}\nfn other() {\n    let n = 2;\n}\n";
+        let uri = crate::lsp::path_to_uri(&root.join("main.rs"));
+        let mut s = Server::new();
+        s.handle(&req(
+            1,
+            "initialize",
+            json!({"rootUri": crate::lsp::path_to_uri(&root)}),
+        ));
+        s.handle(&note(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "text": text}}),
+        ));
+        let at = |line: usize, ch: usize| json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}});
+        let labels = |r: &Value| -> Vec<String> {
+            r["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["label"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        // After `self.`: methods of the project, the class's own first.
+        let r = &s.handle(&req(2, "textDocument/completion", at(3, 13)))[0]["result"];
+        let l = labels(r);
+        assert!(l.contains(&"grow".to_owned()), "{l:?}");
+        assert!(
+            !l.contains(&"let".to_owned()),
+            "no keywords after a dot: {l:?}"
+        );
+        // A function from another file, with its signature.
+        let r = &s.handle(&req(3, "textDocument/completion", at(9, 7)))[0]["result"];
+        let carve = r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["label"] == "carve");
+        assert!(
+            carve.is_some_and(|c| c["detail"].as_str().unwrap().contains("depth")),
+            "{r}"
+        );
+        // Hover shows the doc comment.
+        let h = &s.handle(&req(4, "textDocument/hover", at(9, 5)))[0]["result"];
+        let _ = h; // `car` is not a full name; ask on the declaration instead.
+        let lib = crate::lsp::path_to_uri(&root.join("lib.rs"));
+        s.handle(&note(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": lib, "text": "/// Dig a tunnel.\npub fn carve(depth: usize) {}\n"}}),
+        ));
+        let h = &s.handle(&req(
+            5,
+            "textDocument/hover",
+            json!({"textDocument": {"uri": lib}, "position": {"line": 1, "character": 8}}),
+        ))[0]["result"];
+        assert!(
+            h["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Dig a tunnel."),
+            "{h}"
+        );
+        // Renaming a local touches its function only, and not the comment.
+        let mut p = at(8, 12);
+        p["newName"] = json!("count");
+        let e = &s.handle(&req(6, "textDocument/rename", p))[0]["result"];
+        let edits = e["changes"][&uri].as_array().unwrap();
+        let lines: Vec<u64> = edits
+            .iter()
+            .map(|e| e["range"]["start"]["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(lines, vec![7, 8, 8], "{e}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

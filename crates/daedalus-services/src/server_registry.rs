@@ -2,9 +2,12 @@
 //! where they come from (names and links from <https://langserver.org>),
 //! and the order Daedalus tries them in.
 //!
-//! The order is the edition's list from [`crate::lsp::candidates`], then the
-//! bundled `daedalus-ls`. A user choice (Settings › Language Servers) moves
-//! one server to the front. Languages outside the edition list nothing.
+//! The order: installed servers that only read the project ([`AUTOMATIC`]),
+//! then the bundled `daedalus-ls`, then the rest of the edition's list from
+//! [`crate::lsp::candidates`], which start only when the user picks one
+//! (Settings › Language Servers moves it to the front): they build or run
+//! project code, or download schemas. Languages outside the edition list
+//! nothing.
 
 use std::path::PathBuf;
 
@@ -61,13 +64,44 @@ pub const BUILTIN: ServerCandidate = ServerCandidate {
     accept: None,
 };
 
+/// Servers used without being picked, when installed: they only read the
+/// project's files. Not here: servers that build or run project code on
+/// start (rust-analyzer runs build scripts, jdtls and the Kotlin servers
+/// run Gradle, gopls runs `go list` and may fetch a toolchain, csharp-ls
+/// runs MSBuild, sourcekit-lsp, zls, elixir-ls, metals build), servers that
+/// run the project's own interpreter (pyright, basedpyright, jedi, pylsp
+/// plugins), servers that download schemas (JSON, TOML, YAML), servers that
+/// load TypeScript from `node_modules` (typescript-language-server, Vue,
+/// Svelte) and lint-only servers (ruff).
+pub const AUTOMATIC: &[&str] = &[
+    "clangd",
+    "ccls",
+    "tsgo",
+    "tsc",
+    "vscode-html-language-server",
+    "vscode-css-language-server",
+    "bash-language-server",
+    "marksman",
+    "dockerfile-language-server",
+    "docker-langserver",
+    "fortls",
+    "glsl-language-server",
+    "glslls",
+    "vim-language-server",
+];
+
+/// Whether `exe` starts without being picked when it is installed.
+pub fn starts_automatically(exe: &str) -> bool {
+    AUTOMATIC.contains(&exe)
+}
+
 /// Taken from langserver.org's implementation table on 2026-11-29.
 pub static KNOWN: &[ServerEntry] = &[
     unlisted(
         BUILTIN_EXE,
         "Daedalus Basic",
         "",
-        "Daedalus (built in: outline, completion, definition, hover, references, rename, syntax errors)",
+        "Daedalus (built in: outline, completion, definition, hover, references, scope-aware rename, parameter info, highlights, symbols, syntax errors)",
     ),
     e(
         "rust-analyzer",
@@ -424,16 +458,22 @@ fn builtin_serves(lang: Language) -> bool {
 }
 
 /// Every server to try for `lang`'s family, in order: `preferred` first
-/// (when it is one of them), then the bundled `daedalus-ls`, then the
-/// servers the user may have installed (used only if the bundled one is
-/// missing). Empty when the edition does not include the language.
+/// (when it is one of them), then installed [`AUTOMATIC`] servers, then
+/// the bundled `daedalus-ls`, then the rest (reached only if the bundled
+/// one is missing). Empty when the edition does not include the language.
 pub fn ordered(lang: Language, preferred: Option<&str>) -> Vec<ServerCandidate> {
     let family = lang.server_family();
     if !builtin_serves(family) {
         return Vec::new();
     }
-    let mut out: Vec<ServerCandidate> = vec![BUILTIN];
-    out.extend_from_slice(crate::lsp::candidates(family));
+    let all = crate::lsp::candidates(family);
+    let mut out: Vec<ServerCandidate> = all
+        .iter()
+        .filter(|c| starts_automatically(c.exe))
+        .copied()
+        .collect();
+    out.push(BUILTIN);
+    out.extend(all.iter().filter(|c| !starts_automatically(c.exe)).copied());
     if let Some(p) = preferred
         && let Some(i) = out.iter().position(|c| c.exe == p)
     {
@@ -452,6 +492,8 @@ pub struct ServerOption {
     pub on_langserver_org: bool,
     /// Where it was found; `None` when it is not installed.
     pub installed: Option<PathBuf>,
+    /// Used without being picked when installed ([`AUTOMATIC`]).
+    pub automatic: bool,
 }
 
 /// The servers for one language family.
@@ -485,6 +527,7 @@ pub fn rows() -> Vec<Row> {
                         homepage: info.map_or("", |e| e.homepage),
                         on_langserver_org: info.is_some_and(|e| e.on_langserver_org),
                         installed: crate::lsp::locate_candidate(&c),
+                        automatic: starts_automatically(c.exe),
                     }
                 })
                 .collect(),
@@ -504,8 +547,18 @@ mod tests {
             .iter()
             .map(|c| c.exe)
             .collect();
+        // No Python server starts by itself: they run the project's Python.
         assert_eq!(order.first(), Some(&BUILTIN_EXE));
         assert_eq!(order[1], "basedpyright-langserver");
+        // clangd only reads files: when installed it comes before the
+        // bundled server; rust-analyzer builds the project: after it.
+        let cpp: Vec<_> = ordered(Language::Cpp, None).iter().map(|c| c.exe).collect();
+        assert_eq!(&cpp[..3], &["clangd", "ccls", BUILTIN_EXE]);
+        let rust: Vec<_> = ordered(Language::Rust, None)
+            .iter()
+            .map(|c| c.exe)
+            .collect();
+        assert_eq!(rust, vec![BUILTIN_EXE, "rust-analyzer"]);
         let order: Vec<_> = ordered(Language::Python, Some("pylsp"))
             .iter()
             .map(|c| c.exe)

@@ -408,7 +408,13 @@ mod tests {
 
     #[test]
     fn table_is_complete_and_unique() {
-        assert_eq!(EDITIONS.len(), 11);
+        // One entry per row of the table (scripts/make-edition adds rows).
+        let rows = include_str!("../../../packaging/editions.tsv")
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .count();
+        assert_eq!(EDITIONS.len(), rows);
+        assert!(EDITIONS.len() >= 11);
         for (i, a) in EDITIONS.iter().enumerate() {
             assert_eq!(a.id as usize, i + 1);
             for b in &EDITIONS[i + 1..] {

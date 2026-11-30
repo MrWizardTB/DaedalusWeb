@@ -1036,11 +1036,22 @@ fn keyboard(ui: &Ui, bus: &mut CommandBus, popups: Popups) {
         // Keys the completion popup takes while it is open.
         if let Event::Key {
             key,
+            physical_key,
             pressed: true,
             modifiers: m,
             ..
         } = &ev
         {
+            // Alt+Shift+7 by the key's place, whatever Shift+7 types.
+            if cfg!(target_os = "linux")
+                && *physical_key == Some(Key::Num7)
+                && m.alt
+                && m.shift
+                && !m.command
+            {
+                bus.push(Command::Insight(InsightAction::FindUsages));
+                continue;
+            }
             let insight = match key {
                 Key::ArrowUp if popups.completion && !m.shift => Some(InsightAction::Nav(-1)),
                 Key::ArrowDown if popups.completion && !m.shift => Some(InsightAction::Nav(1)),
