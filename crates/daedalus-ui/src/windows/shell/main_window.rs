@@ -132,6 +132,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
             WindowId::Database => ("right_tool_database", 640.0),
             WindowId::Gradle => ("right_tool_gradle", 460.0),
             WindowId::Maven => ("right_tool_maven", 460.0),
+            WindowId::Website => ("right_tool_website", 440.0),
             _ => ("right_tool", 380.0),
         };
         Panel::right(id)
@@ -143,6 +144,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 WindowId::Database => windows::database::show(ui, state, bus),
                 WindowId::Gradle => windows::gradle::show(ui, state, bus),
                 WindowId::Maven => windows::maven::show(ui, state, bus),
+                WindowId::Website => windows::website::show(ui, state, bus),
                 _ => {}
             });
     }
@@ -350,9 +352,14 @@ fn strip_button(
 fn right_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        for w in [WindowId::Gradle, WindowId::Database, WindowId::Maven]
-            .into_iter()
-            .filter(|w| w.in_edition())
+        for w in [
+            WindowId::Gradle,
+            WindowId::Database,
+            WindowId::Maven,
+            WindowId::Website,
+        ]
+        .into_iter()
+        .filter(|w| w.in_edition())
         {
             if widgets::vertical_label(ui, w.title(), state.is_window_open(w)).clicked() {
                 bus.push(Command::ToggleWindow(w));
@@ -853,7 +860,7 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
     });
 
     match active {
-        WindowId::Run => run_console(ui, state),
+        WindowId::Run => run_console(ui, state, bus),
         WindowId::Terminal => windows::terminal::body(ui, state, bus),
         WindowId::Problems => windows::problems::body(ui, state, bus),
         WindowId::Usages => windows::usages::body(ui, state, bus),
@@ -879,71 +886,214 @@ fn run_status(ui: &mut Ui, status: &RunStatus) {
     widgets::text(ui, text, theme::ui_font(12.0), color);
 }
 
-pub(crate) fn run_console(ui: &mut Ui, state: &AppState) {
-    let font = theme::mono(theme::CONSOLE_FONT_SIZE);
+/// Height of the input row under the Run console.
+const RUN_INPUT_H: f32 = 34.0;
+
+/// Key under which the focused Run console input box records its id (the
+/// console shows in the Run window and in the Cargo/Gradle/Maven windows).
+fn run_input_focus_key() -> egui::Id {
+    egui::Id::unique("run_console_input_focused")
+}
+
+/// A Run console input box has focus: the app lets Ctrl+keys through to it,
+/// as for the terminal, so Ctrl+D ends input instead of opening Diff.
+pub fn run_input_focused(ctx: &egui::Context) -> bool {
+    let focused = ctx.memory(|m| m.focused());
+    focused.is_some() && focused == ctx.data(|d| d.get_temp::<egui::Id>(run_input_focus_key()))
+}
+
+pub(crate) fn run_console(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     let lines = &state.run.console;
-    if lines.is_empty() {
-        // Empty state: say what goes here and how to fill it.
-        let rect = ui.available_rect_before_wrap();
-        ui.allocate_rect(rect, Sense::hover());
-        let p = ui.painter();
-        if rect.height() > 110.0 {
-            let c = rect.center() - vec2(0.0, 44.0);
-            p.circle_filled(c, 20.0, theme::accent_tint(22));
-            icons::paint(
-                p,
-                icons::icon_rect(c, 18.0),
-                Icon::Play,
-                theme::accent_tint(200),
-            );
-        }
-        p.text(
-            rect.center() - vec2(0.0, 10.0),
-            Align2::CENTER_CENTER,
-            "Nothing has run yet",
-            theme::semibold(13.0),
-            theme::text_secondary(),
-        );
-        p.text(
-            rect.center() + vec2(0.0, 10.0),
-            Align2::CENTER_CENTER,
-            "Press Shift+F10 or the Run button in the toolbar. Output appears here.",
-            theme::ui_font(12.0),
-            theme::syntax::comment(),
-        );
+    let running = state.run.status == RunStatus::Running;
+    if lines.is_empty() && !running {
+        run_console_empty(ui);
         return;
     }
+    let full = ui.available_rect_before_wrap();
+    let input = running && state.run.accepts_input && full.height() > RUN_INPUT_H * 2.0;
+    let (out_rect, in_rect) = if input {
+        let (a, b) = full.split_top_bottom_at_y(full.bottom() - RUN_INPUT_H);
+        (a, Some(b))
+    } else {
+        (full, None)
+    };
+    let mut oui = ui.new_child(egui::UiBuilder::new().max_rect(out_rect));
+    oui.set_clip_rect(out_rect.intersect(ui.clip_rect()));
+    let clicked = run_console_lines(&mut oui, lines);
+    if let Some(r) = in_rect {
+        let mut iui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        iui.set_clip_rect(r.intersect(ui.clip_rect()));
+        run_input_row(&mut iui, state, bus, clicked);
+    }
+    ui.allocate_rect(full, Sense::hover());
+}
+
+fn run_console_empty(ui: &mut Ui) {
+    // Empty state: say what goes here and how to fill it.
+    let rect = ui.available_rect_before_wrap();
+    ui.allocate_rect(rect, Sense::hover());
+    let p = ui.painter();
+    if rect.height() > 110.0 {
+        let c = rect.center() - vec2(0.0, 44.0);
+        p.circle_filled(c, 20.0, theme::accent_tint(22));
+        icons::paint(
+            p,
+            icons::icon_rect(c, 18.0),
+            Icon::Play,
+            theme::accent_tint(200),
+        );
+    }
+    p.text(
+        rect.center() - vec2(0.0, 10.0),
+        Align2::CENTER_CENTER,
+        "Nothing has run yet",
+        theme::semibold(13.0),
+        theme::text_secondary(),
+    );
+    p.text(
+        rect.center() + vec2(0.0, 10.0),
+        Align2::CENTER_CENTER,
+        "Press Shift+F10 or the Run button in the toolbar. Output appears here; type input below it.",
+        theme::ui_font(12.0),
+        theme::syntax::comment(),
+    );
+}
+
+fn console_color(kind: ConsoleKind) -> egui::Color32 {
+    match kind {
+        ConsoleKind::Normal => theme::text(),
+        ConsoleKind::Dim => theme::syntax::comment(),
+        ConsoleKind::Success => theme::success(),
+        ConsoleKind::Warning => theme::warning(),
+        ConsoleKind::Error => theme::error(),
+        ConsoleKind::Info => theme::info(),
+        ConsoleKind::Input => theme::accent(),
+    }
+}
+
+/// The output lines; returns whether the area was clicked (focus the input).
+fn run_console_lines(ui: &mut Ui, lines: &[daedalus_core::state::ConsoleLine]) -> bool {
+    let font = theme::mono(theme::CONSOLE_FONT_SIZE);
+    let area = ui.interact(
+        ui.max_rect(),
+        ui.scope_id().with("run_console_area"),
+        Sense::click(),
+    );
     Frame::new()
         .inner_margin(Margin::symmetric(14, 8))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ScrollArea::both()
+                .id_salt("run_console_scroll")
                 .auto_shrink(false)
                 .stick_to_bottom(true)
                 .show_rows(ui, theme::CONSOLE_LINE_HEIGHT, lines.len(), |ui, range| {
                     for line in &lines[range] {
-                        let color = match line.kind {
-                            ConsoleKind::Normal => theme::text(),
-                            ConsoleKind::Dim => theme::syntax::comment(),
-                            ConsoleKind::Success => theme::success(),
-                            ConsoleKind::Warning => theme::warning(),
-                            ConsoleKind::Error => theme::error(),
-                            ConsoleKind::Info => theme::info(),
-                        };
+                        let color = console_color(line.kind);
                         let (rect, _) = ui.allocate_exact_size(
                             vec2(ui.available_width(), theme::CONSOLE_LINE_HEIGHT),
                             Sense::hover(),
                         );
-                        ui.painter().text(
-                            pos2(rect.left(), rect.center().y),
-                            Align2::LEFT_CENTER,
-                            &line.text,
-                            font.clone(),
-                            color,
-                        );
+                        let pos = pos2(rect.left(), rect.center().y);
+                        let p = ui.painter();
+                        match line.input_from.filter(|&i| line.text.is_char_boundary(i)) {
+                            // Prompt in the line's colour, the echoed answer as input.
+                            Some(i) => {
+                                let (head, tail) = line.text.split_at(i);
+                                let r = p.text(pos, Align2::LEFT_CENTER, head, font.clone(), color);
+                                p.text(
+                                    pos2(r.right(), pos.y),
+                                    Align2::LEFT_CENTER,
+                                    tail,
+                                    font.clone(),
+                                    console_color(ConsoleKind::Input),
+                                );
+                            }
+                            None => {
+                                p.text(pos, Align2::LEFT_CENTER, &line.text, font.clone(), color);
+                            }
+                        }
                     }
                 });
         });
+    area.clicked()
+}
+
+/// `›` input box: Enter sends a line, Ctrl+D ends input, ↑/↓ recall.
+fn run_input_row(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, focus: bool) {
+    let r = ui.max_rect();
+    let p = ui.painter();
+    p.rect_filled(r, 0.0, theme::bg_bar());
+    p.hline(
+        r.x_range(),
+        r.top() + 0.5,
+        Stroke::new(1.0, theme::border()),
+    );
+    let draft_id = egui::Id::unique("run_console_draft");
+    let hist_id = egui::Id::unique("run_console_history_pos");
+    let mut draft: String = ui.data(|d| d.get_temp(draft_id)).unwrap_or_default();
+    let history = &state.run.input_history;
+    let id = ui.scope_id().with("run_console_input");
+    let focused = ui.memory(|m| m.focused() == Some(id));
+    // Keys the text box does not handle itself, read before it consumes them.
+    let (enter, eof, up, down) = if focused {
+        ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::D),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            )
+        })
+    } else {
+        (false, false, false, false)
+    };
+    if up || down {
+        let pos: usize = ui.data(|d| d.get_temp(hist_id)).unwrap_or(history.len());
+        let pos = if up {
+            pos.saturating_sub(1)
+        } else {
+            (pos + 1).min(history.len())
+        };
+        draft = history.get(pos).cloned().unwrap_or_default();
+        ui.data_mut(|d| d.insert_temp(hist_id, pos));
+    }
+    let row = r.shrink2(vec2(10.0, 5.0));
+    let mut cui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    widgets::text(&mut cui, "›", theme::mono(14.0), theme::accent());
+    cui.add_space(6.0);
+    let hint = if state.run.terminal {
+        "Input for the program · Enter sends · Ctrl+D ends input · ↑ previous"
+    } else {
+        "Input for the program (stdin) · Enter sends · Ctrl+D ends input · ↑ previous"
+    };
+    let edit = egui::TextEdit::singleline(&mut draft)
+        .id(id)
+        .font(theme::mono(theme::CONSOLE_FONT_SIZE))
+        .text_color(theme::text_emphasis())
+        .hint_text(RichText::new(hint).color(theme::text_dim()))
+        .frame(Frame::NONE)
+        .desired_width(f32::INFINITY);
+    let resp = cui.add(edit);
+    if focus && !resp.has_focus() {
+        resp.request_focus();
+    }
+    if resp.has_focus() {
+        ui.data_mut(|d| d.insert_temp(run_input_focus_key(), id));
+    }
+    if enter {
+        bus.push(Command::RunInput(std::mem::take(&mut draft)));
+        ui.data_mut(|d| d.remove::<usize>(hist_id));
+        resp.request_focus();
+    }
+    if eof {
+        bus.push(Command::RunInputEof);
+    }
+    ui.data_mut(|d| d.insert_temp(draft_id, draft));
 }
 
 // ---- status bar ---------------------------------------------------------------

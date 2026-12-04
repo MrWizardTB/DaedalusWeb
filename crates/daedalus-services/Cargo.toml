@@ -47,6 +47,8 @@ edition-mobile = ["daedalus-lang/edition-mobile"]
 edition-devops = ["daedalus-lang/edition-devops", "database"]
 edition-php = ["daedalus-lang/edition-php", "database"]
 edition-data = ["daedalus-lang/edition-data", "database"]
+# Notepad++-style: every grammar, no language-specific tool windows.
+edition-lite = ["daedalus-lang/edition-lite"]
 
 [lints]
 workspace = true

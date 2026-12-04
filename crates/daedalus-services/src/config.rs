@@ -22,6 +22,7 @@ pub struct Config {
     pub new_project: NewProjectConfig,
     pub database: DatabaseConfig,
     pub keymap: KeymapConfig,
+    pub updates: UpdatesConfig,
     pub recent_projects: Vec<RecentProject>,
 }
 
@@ -174,6 +175,29 @@ impl Default for VcsConfig {
         Self {
             sign_off: false,
             run_pre_commit: true,
+        }
+    }
+}
+
+/// Settings › Tools › Updates; `last_check` and `skipped` are remembered
+/// by the update window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Read the update feed once a day when the IDE starts.
+    pub check_on_start: bool,
+    /// Unix time of the last automatic check.
+    pub last_check: u64,
+    /// A version the user chose to skip: not offered again automatically.
+    pub skipped: String,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            check_on_start: true,
+            last_check: 0,
+            skipped: String::new(),
         }
     }
 }

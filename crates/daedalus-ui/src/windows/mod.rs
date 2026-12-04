@@ -11,6 +11,6 @@ pub mod vcs;
 pub use build::{gradle, maven};
 pub use editor::{bookmarks, diff, problems, search_everywhere, structure, usages};
 pub use project::{clone, new_project, open_project, project_structure, run_configurations};
-pub use shell::{confirm, file_prompt, main_window, modal, welcome};
-pub use tools::{database, debugger, plugins, profiler, settings, terminal};
+pub use shell::{confirm, file_prompt, main_window, modal, update, welcome};
+pub use tools::{database, debugger, plugins, profiler, settings, terminal, website};
 pub use vcs::version_control;

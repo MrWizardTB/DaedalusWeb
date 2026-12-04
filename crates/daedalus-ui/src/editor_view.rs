@@ -40,6 +40,7 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     };
     let tab = &state.editors[active];
     breadcrumbs(ui, state, tab, bus);
+    crate::windows::editor::find_bar::show(ui, state, bus);
     let modal_open = state.dialog.is_some()
         || state.search_open
         || state.open_dialog.is_some()

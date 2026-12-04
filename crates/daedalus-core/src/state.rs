@@ -243,6 +243,21 @@ pub struct RunState {
     pub stored: bool,
     /// Start the selected configuration again once the current run ends.
     pub pending_restart: bool,
+    /// The running program reads typed input (not batch input, not after EOF).
+    pub accepts_input: bool,
+    /// The run is in a pseudo-terminal, which echoes what is typed.
+    pub terminal: bool,
+    /// Input sent this run, oldest first (↑/↓ in the input box).
+    pub input_history: Vec<String>,
+    /// The last console line is still open on this stream (no newline yet).
+    open: Option<run::OutputStream>,
+    /// Byte length of that open line's full text.
+    open_len: usize,
+    /// Per stream (stdout, stderr): bytes of the current line already shown
+    /// in an earlier console line that another stream's output closed.
+    shown: [usize; 2],
+    /// Typed lines whose terminal echo has not arrived yet.
+    pending_echo: std::collections::VecDeque<String>,
 }
 
 /// Run/Debug Configurations dialog draft.
@@ -290,10 +305,84 @@ impl StructureUi {
 
 impl RunState {
     pub fn push_line(&mut self, line: ConsoleLine) {
+        self.close_open();
         if self.console.len() >= CONSOLE_LIMIT {
             self.console.drain(..CONSOLE_LIMIT / 10);
         }
         self.console.push(line);
+    }
+
+    /// A new run starts: forget the previous run's open line and input.
+    pub fn reset_io(&mut self, input: &run::RunInput) {
+        self.open = None;
+        self.open_len = 0;
+        self.shown = [0, 0];
+        self.pending_echo.clear();
+        self.input_history.clear();
+        self.terminal = *input == run::RunInput::Terminal;
+        self.accepts_input = input.interactive();
+    }
+
+    /// Output on `stream`: `raw` is the whole current line so far; when
+    /// `complete` it ended with a newline. An open line on the same stream
+    /// is updated in place, so a prompt shows before its newline arrives.
+    pub fn output(&mut self, stream: run::OutputStream, raw: &str, complete: bool) {
+        let full = run::strip_ansi(run::visible_line(raw));
+        let i = stream_index(stream);
+        let text = full.get(self.shown[i]..).unwrap_or(&full).to_owned();
+        let mut line = ConsoleLine::new(run::classify(stream, &text), text);
+        if complete
+            && self.terminal
+            && let Some(echo) = self.pending_echo.pop_front()
+            && !echo.is_empty()
+            && line.text.ends_with(&echo)
+        {
+            line.input_from = Some(line.text.len() - echo.len());
+            if line.kind == ConsoleKind::Error && line.input_from == Some(0) {
+                line.kind = ConsoleKind::Normal;
+            }
+        }
+        if self.open == Some(stream) && !self.console.is_empty() {
+            let last = self.console.len() - 1;
+            self.console[last] = line;
+        } else {
+            self.push_line(line);
+        }
+        if complete {
+            self.open = None;
+            self.shown[i] = 0;
+        } else {
+            self.open = Some(stream);
+            self.open_len = full.len();
+        }
+    }
+
+    /// Typed input: echoed here for pipes, by the terminal itself otherwise.
+    pub fn typed(&mut self, text: &str) {
+        self.input_history.push(text.to_owned());
+        if self.terminal {
+            if self.pending_echo.len() >= 16 {
+                self.pending_echo.pop_front();
+            }
+            self.pending_echo.push_back(text.to_owned());
+        } else {
+            self.push_line(ConsoleLine::new(ConsoleKind::Input, text));
+        }
+    }
+
+    /// Freeze the open line: what it showed is not repeated when its stream
+    /// completes the line later.
+    fn close_open(&mut self) {
+        if let Some(o) = self.open.take() {
+            self.shown[stream_index(o)] = self.open_len;
+        }
+    }
+}
+
+fn stream_index(s: run::OutputStream) -> usize {
+    match s {
+        run::OutputStream::Stdout => 0,
+        run::OutputStream::Stderr => 1,
     }
 }
 
@@ -575,6 +664,12 @@ pub struct AppState {
     pub vcs: crate::git_ui::VcsState,
     /// Clone from VCS dialog while it is open.
     pub clone_dialog: Option<crate::git_ui::CloneDialog>,
+    /// The update window (Help › Check for Updates…, startup check).
+    pub update: crate::update_state::UpdateUi,
+    /// The editor's find bar.
+    pub find: crate::text_ops::FindState,
+    /// The Website tool window's site.
+    pub website: crate::website_state::WebsiteUi,
     /// The Diff window's content while it is open.
     pub diff: Option<crate::git_ui::DiffView>,
     pub structure_view: StructureView,
@@ -1334,6 +1429,9 @@ impl AppState {
             Command::Gradle(a) => self.gradle_action(a),
             Command::Profiler(a) => self.profiler_action(a),
             Command::Plugin(a) => self.plugin_action(a),
+            Command::Website(a) => self.website_action(a),
+            Command::Find(a) => self.find_action(a),
+            Command::Lines(op) => self.line_op(op),
             Command::Maven(a) => self.maven_action(a),
             Command::PluginsScanned(found) => self.plugins_scanned(found),
             Command::PluginsUsed(used) => self.plugins_used(used),
@@ -1427,13 +1525,58 @@ impl AppState {
             }
             Command::RunOutput(lines) => {
                 for (stream, text) in lines {
-                    let text = run::strip_ansi(&text);
-                    let kind = run::classify(stream, &text);
-                    self.run.push_line(ConsoleLine::new(kind, text));
+                    self.run.output(stream, &text, true);
                 }
+            }
+            Command::RunPartial(stream, text) => self.run.output(stream, &text, false),
+            Command::CheckForUpdates { manual } => return self.check_for_updates(manual),
+            Command::UpdateChecked { manual, result } => self.update_checked(manual, *result),
+            Command::Update(a) => return self.update_action(a),
+            Command::UpdateProgress(line) => {
+                if matches!(
+                    self.update.phase,
+                    crate::update_state::UpdatePhase::Installing(_)
+                ) {
+                    self.update.phase = crate::update_state::UpdatePhase::Installing(line);
+                }
+            }
+            Command::UpdateInstalled(result) => self.update_finished(result),
+            Command::RunInput(text) => {
+                if self.run.status != RunStatus::Running || !self.run.accepts_input {
+                    self.report("The program is not reading input", true);
+                    return None;
+                }
+                let mut bytes = Vec::new();
+                for line in text.split('\n') {
+                    let line = line.trim_end_matches('\r');
+                    self.run.typed(line);
+                    bytes.extend(run::input_bytes(line, self.run.terminal));
+                }
+                return Some(Command::WriteRunInput {
+                    bytes,
+                    close: false,
+                });
+            }
+            Command::RunInputEof => {
+                if self.run.status != RunStatus::Running || !self.run.accepts_input {
+                    return None;
+                }
+                self.run.accepts_input = false;
+                self.run
+                    .push_line(ConsoleLine::new(ConsoleKind::Dim, "^D (end of input)"));
+                let bytes = if self.run.terminal {
+                    run::terminal_eof().to_vec()
+                } else {
+                    Vec::new()
+                };
+                return Some(Command::WriteRunInput {
+                    bytes,
+                    close: !self.run.terminal,
+                });
             }
             Command::RunNotStarted(why) => {
                 self.run.pending_restart = false;
+                self.run.accepts_input = false;
                 self.run
                     .push_line(ConsoleLine::new(ConsoleKind::Error, why.clone()));
                 let program = why
@@ -1459,6 +1602,7 @@ impl AppState {
                 millis,
                 stopped,
             } => {
+                self.run.accepts_input = false;
                 if std::mem::take(&mut self.run.pending_restart) {
                     self.run.status = RunStatus::Idle;
                     self.start_run();
@@ -1643,6 +1787,10 @@ impl AppState {
             | Command::TerminalInput { .. }
             | Command::StartRun(_)
             | Command::StopRun
+            | Command::WriteRunInput { .. }
+            | Command::FetchUpdate { .. }
+            | Command::InstallUpdate(_)
+            | Command::RestartApp
             | Command::SpawnTerminal { .. }
             | Command::StartLanguageServer { .. }
             | Command::StopLanguageServer
@@ -1887,6 +2035,8 @@ impl AppState {
             args,
             cwd: root,
             env: Vec::new(),
+            // Linters and test runners: separate stderr, still interactive.
+            input: run::RunInput::Pipes,
         };
         self.launch_adhoc(tool.name, launch, true);
     }
@@ -1924,6 +2074,7 @@ impl AppState {
         }
         self.run.config_name = name.to_owned();
         self.run.console.clear();
+        self.run.reset_io(&launch.input);
         self.run.push_line(ConsoleLine::new(
             ConsoleKind::Dim,
             format!("$ {}", launch.command_line()),
@@ -2401,6 +2552,7 @@ impl AppState {
                 self.refresh_gradle(first);
             }
             WindowId::Maven => self.refresh_maven(),
+            WindowId::Website => self.refresh_website(),
             _ => {}
         }
         match w.placement() {

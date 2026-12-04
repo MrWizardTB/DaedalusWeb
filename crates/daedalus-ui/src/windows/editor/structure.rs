@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use daedalus_core::outline::{self, Member, MemberKind};
 use daedalus_core::{AppState, Command, CommandBus, StructureViewAction, WindowId};
-use egui::{Align2, Color32, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::icons;
 use crate::theme;
 use crate::widgets;
 
@@ -19,11 +20,11 @@ fn act(bus: &mut CommandBus, a: StructureViewAction) {
     bus.push(Command::StructureView(a));
 }
 
-fn badge(kind: MemberKind) -> (&'static str, Color32) {
+fn symbol(kind: MemberKind) -> icons::Symbol {
     match kind {
-        MemberKind::Class => ("C", theme::syntax::ty()),
-        MemberKind::Function => ("ƒ", theme::syntax::function()),
-        MemberKind::Field => ("●", theme::accent()),
+        MemberKind::Class => icons::Symbol::Class,
+        MemberKind::Function => icons::Symbol::Method,
+        MemberKind::Field => icons::Symbol::Field,
     }
 }
 
@@ -226,13 +227,10 @@ pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                 }
                 let depth = if flat { 0 } else { m.depth.min(6) };
                 let x = r.left() + 14.0 + depth as f32 * 18.0;
-                let (glyph, color) = badge(m.kind);
-                painter.text(
-                    pos2(x + 6.0, r.center().y),
-                    Align2::CENTER_CENTER,
-                    glyph,
-                    theme::semibold(12.0),
-                    color,
+                icons::paint_symbol(
+                    painter,
+                    icons::icon_rect(pos2(x + 6.0, r.center().y), 16.0),
+                    symbol(m.kind),
                 );
                 let label = if m.detail.is_empty() {
                     m.name.clone()

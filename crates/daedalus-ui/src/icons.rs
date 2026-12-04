@@ -1,7 +1,8 @@
 //! Icons. Most come from the Daedalus icon pack (`assets/icons`): the
 //! `ui/` set is 24×24 stroke art in `currentColor`, rasterized white and
 //! tinted at paint time; the `languages/` set is full-colour file-type
-//! badges. A few shapes the pack lacks (logo, chevrons, window controls)
+//! badges, and `expui/` adds full-colour light/dark pairs (code symbols,
+//! more language badges). A few shapes the pack lacks (logo, chevrons, window controls)
 //! are drawn with the painter. Rasterized textures are cached per size.
 
 use std::collections::HashMap;
@@ -173,6 +174,78 @@ fn lang_svg(name: &str) -> Option<&'static [u8]> {
     })
 }
 
+/// Full-colour ExpUI icons as (light, dark) pairs: code symbols and the
+/// language badges the Daedalus pack lacks. Chosen by the theme at paint time.
+macro_rules! pair {
+    ($n:literal) => {
+        (
+            include_bytes!(concat!("../assets/icons/expui/", $n, ".svg")).as_slice(),
+            include_bytes!(concat!("../assets/icons/expui/", $n, "_dark.svg")).as_slice(),
+        )
+    };
+}
+
+fn themed_svg(name: &str) -> Option<(&'static [u8], &'static [u8])> {
+    Some(match name {
+        "class" => pair!("class"),
+        "method" => pair!("method"),
+        "field" => pair!("field"),
+        "enum" => pair!("enum"),
+        "interface" => pair!("interface"),
+        "variable" => pair!("variable"),
+        "lua" => pair!("lang-lua"),
+        "yaml" => pair!("lang-yaml"),
+        "xml" => pair!("lang-xml"),
+        "zig" => pair!("lang-zig"),
+        "julia" => pair!("lang-julia"),
+        "r" => pair!("lang-r"),
+        _ => return None,
+    })
+}
+
+/// A code symbol (Structure window, outline, completion).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Symbol {
+    Class,
+    Method,
+    Field,
+    Enum,
+    Interface,
+    Variable,
+}
+
+impl Symbol {
+    fn name(self) -> &'static str {
+        match self {
+            Symbol::Class => "class",
+            Symbol::Method => "method",
+            Symbol::Field => "field",
+            Symbol::Enum => "enum",
+            Symbol::Interface => "interface",
+            Symbol::Variable => "variable",
+        }
+    }
+}
+
+/// Paint a full-colour themed icon (light or dark variant by the palette).
+fn paint_themed(painter: &Painter, rect: Rect, name: &'static str) -> bool {
+    let Some((light, dark)) = themed_svg(name) else {
+        return false;
+    };
+    let bytes = if crate::theme::current().dark {
+        dark
+    } else {
+        light
+    };
+    paint_svg(painter, rect, name, bytes, Color32::WHITE);
+    true
+}
+
+/// Paint a code symbol icon centred in `rect`.
+pub fn paint_symbol(painter: &Painter, rect: Rect, symbol: Symbol) {
+    paint_themed(painter, rect, symbol.name());
+}
+
 /// What to show before a name in the project tree or on an editor tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileIcon {
@@ -215,6 +288,12 @@ pub fn language_of(file_name: &str) -> Option<&'static str> {
         "svelte" => "svelte",
         "swift" => "swift",
         "vue" => "vue",
+        "lua" | "luau" => "lua",
+        "yaml" | "yml" => "yaml",
+        "xml" | "xsd" | "xsl" | "xslt" | "fxml" | "xaml" | "plist" => "xml",
+        "zig" | "zon" => "zig",
+        "jl" => "julia",
+        "r" | "rmd" => "r",
         _ => return None,
     })
 }
@@ -230,7 +309,7 @@ fn file_kind_icon(file_name: &str) -> Icon {
         (_, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "bmp") => Icon::Image,
         (_, "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "jar" | "war") => Icon::Archive,
         (_, "db" | "sqlite" | "sqlite3") => Icon::Database,
-        (_, "yaml" | "yml" | "ini" | "cfg" | "conf" | "xml" | "properties" | "env") => Icon::Config,
+        (_, "ini" | "cfg" | "conf" | "properties" | "env") => Icon::Config,
         (".env" | ".editorconfig", _) => Icon::Config,
         _ => Icon::File,
     }
@@ -266,6 +345,8 @@ pub fn paint_file(painter: &Painter, rect: Rect, icon: FileIcon, tint: Color32) 
         FileIcon::Lang(name) => {
             if let Some(bytes) = lang_svg(name) {
                 paint_svg(painter, rect, name, bytes, Color32::WHITE);
+            } else {
+                paint_themed(painter, rect, name);
             }
         }
     }
@@ -556,6 +637,41 @@ mod tests {
         }
     }
 
+    /// Every themed pair renders in both variants, and every badge
+    /// `language_of` can return has artwork.
+    #[test]
+    fn themed_icons_render() {
+        for name in [
+            "class",
+            "method",
+            "field",
+            "enum",
+            "interface",
+            "variable",
+            "lua",
+            "yaml",
+            "xml",
+            "zig",
+            "julia",
+            "r",
+        ] {
+            let (light, dark) = themed_svg(name).unwrap();
+            for bytes in [light, dark] {
+                let img = rasterize(bytes, 16).unwrap();
+                assert!(img.pixels.iter().any(|p| p.a() > 0), "{name} is blank");
+            }
+        }
+        for file in [
+            "a.lua", "a.yml", "a.xsd", "a.zig", "a.jl", "a.r", "a.rs", "a.vue",
+        ] {
+            let lang = language_of(file).unwrap();
+            assert!(
+                lang_svg(lang).is_some() || themed_svg(lang).is_some(),
+                "{lang} has no badge"
+            );
+        }
+    }
+
     #[test]
     fn file_icons_by_name() {
         assert_eq!(for_file("main.rs"), FileIcon::Lang("rust"));
@@ -565,6 +681,10 @@ mod tests {
         assert_eq!(for_file("Cargo.lock"), FileIcon::Ui(Icon::Lock));
         assert_eq!(for_file(".gitignore"), FileIcon::Ui(Icon::Ignored));
         assert_eq!(for_file("LICENSE"), FileIcon::Ui(Icon::File));
+        assert_eq!(for_file("init.lua"), FileIcon::Lang("lua"));
+        assert_eq!(for_file("compose.yaml"), FileIcon::Lang("yaml"));
+        assert_eq!(for_file("pom.xml"), FileIcon::Lang("xml"));
+        assert_eq!(for_file("setup.cfg"), FileIcon::Ui(Icon::Config));
         assert_eq!(
             for_node("src", NodeKind::Dir, false),
             FileIcon::Ui(Icon::SourceRoot)

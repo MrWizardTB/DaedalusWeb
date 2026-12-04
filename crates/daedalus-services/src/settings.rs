@@ -265,6 +265,13 @@ pub static DEFS: &[SettingDef] = &[
         "Shell path (empty: $SHELL)",
         Text
     ),
+    def!(
+        "updates.check_on_start",
+        Tools,
+        "Updates",
+        "Check for updates when the IDE starts (once a day)",
+        Bool
+    ),
 ];
 
 pub fn def(id: &str) -> Option<&'static SettingDef> {
@@ -310,6 +317,7 @@ impl Config {
             "vcs.sign_off" => V::Bool(self.vcs.sign_off),
             "vcs.pre_commit" => V::Bool(self.vcs.run_pre_commit),
             "tools.shell" => V::Text(self.tools.shell.clone()),
+            "updates.check_on_start" => V::Bool(self.updates.check_on_start),
             _ => return None,
         })
     }
@@ -379,6 +387,7 @@ impl Config {
             "vcs.sign_off" => self.vcs.sign_off = flag(&value),
             "vcs.pre_commit" => self.vcs.run_pre_commit = flag(&value),
             "tools.shell" => self.tools.shell = text(&value),
+            "updates.check_on_start" => self.updates.check_on_start = flag(&value),
             _ => return false,
         }
         true

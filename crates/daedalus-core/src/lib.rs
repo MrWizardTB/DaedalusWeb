@@ -11,7 +11,7 @@ pub use daedalus_lang::{
 };
 pub use daedalus_services::{
     config, dap, database, dev_tools, ls_server, lsp, mysql, new_project, run, server_registry,
-    settings, structure, terminal, themes, toolchains, vcs, welcome,
+    settings, structure, terminal, themes, toolchains, updates, vcs, website, welcome,
 };
 
 pub mod bookmarks;
@@ -27,6 +27,9 @@ pub mod profiler;
 pub mod scratch;
 pub mod search;
 pub mod state;
+pub mod text_ops;
+pub mod update_state;
+pub mod website_state;
 
 #[cfg(test)]
 mod isolation_tests;

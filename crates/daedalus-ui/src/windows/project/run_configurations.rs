@@ -276,8 +276,29 @@ fn form(
             new.env = v;
         }
     });
+    ui.horizontal_top(|ui| {
+        if let Some(v) = widgets::labelled_input(
+            ui,
+            "Redirect input from (file; empty = type in the console)",
+            &cfg.redirect_input,
+            half,
+            None,
+            true,
+        ) {
+            new.redirect_input = v;
+        }
+    });
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 9.0;
+        if widgets::checkbox(
+            ui,
+            cfg.emulate_terminal,
+            "Emulate terminal in the output console (prompts show at once; stdout and stderr merge)",
+        )
+        .clicked()
+        {
+            new.emulate_terminal = !cfg.emulate_terminal;
+        }
         if widgets::checkbox(ui, cfg.save_before_launch, "Save all files before launch").clicked() {
             new.save_before_launch = !cfg.save_before_launch;
         }

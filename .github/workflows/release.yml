@@ -22,7 +22,7 @@ env:
   CARGO_TERM_COLOR: always
   # The DaedalusPlugins tag this release builds with (Cargo.toml: path = "../DaedalusPlugins").
   # DaedalusPlugins is private: the PLUGINS_TOKEN secret is a read-only token for it.
-  PLUGINS_REF: v4.0.0
+  PLUGINS_REF: v4.1.0
 
 jobs:
   # Tests once (all-languages build + isolation suite), and picks the editions.

@@ -1,6 +1,7 @@
 //! The action table: one list that drives the menu bar, the keymap and
 //! (from milestone 3) the "Actions" category of Search Everywhere.
 
+use daedalus_core::text_ops::{FindAction, LineOp};
 use daedalus_core::{
     BookmarkAction, Command, DebugAction, EditorAction, FileAction, InsightAction, ProfilerAction,
     VcsAction, WindowId,
@@ -76,6 +77,43 @@ pub fn find_usages_key() -> Option<KeyboardShortcut> {
     }
 }
 
+/// Edit › Line Operations (also the editor's Lines menu in Daedalus Pad).
+pub fn line_ops() -> Vec<MenuEntry> {
+    use LineOp::*;
+    let key = |op| match op {
+        Duplicate => ks(or(CTRL, SHIFT), Key::D),
+        Delete => ks(CTRL, Key::Y),
+        MoveUp => ks(or(ALT, SHIFT), Key::ArrowUp),
+        MoveDown => ks(or(ALT, SHIFT), Key::ArrowDown),
+        UpperCase => ks(or(CTRL, SHIFT), Key::U),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for (i, op) in [
+        Duplicate,
+        Delete,
+        MoveUp,
+        MoveDown,
+        SortAscending,
+        SortDescending,
+        RemoveDuplicates,
+        TrimTrailing,
+        UpperCase,
+        LowerCase,
+        EndingsLf,
+        EndingsCrLf,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if matches!(i, 4 | 8 | 10) {
+            out.push(MenuEntry::Separator);
+        }
+        out.push(act(op.label(), Command::Lines(op), key(op)));
+    }
+    out
+}
+
 /// Default shortcut for opening a window.
 pub fn window_shortcut(w: WindowId) -> Option<KeyboardShortcut> {
     use WindowId::*;
@@ -92,6 +130,7 @@ pub fn window_shortcut(w: WindowId) -> Option<KeyboardShortcut> {
         Gradle => ks(or(CTRL, ALT), Key::G),
         Maven => ks(or(CTRL, ALT), Key::M),
         Database => ks(or(CTRL, ALT), Key::D),
+        Website => ks(or(CTRL, ALT), Key::W),
         Settings => ks(or(CTRL, ALT), Key::S),
         ProjectStructure => ks(or(or(CTRL, ALT), SHIFT), Key::S),
         RunConfigurations => ks(or(ALT, SHIFT), Key::F10),
@@ -172,6 +211,7 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
         window("Gradle", Gradle, sc(Gradle)),
         window("Maven", Maven, sc(Maven)),
         window("Database", Database, sc(Database)),
+        window("Website", Website, sc(Website)),
     ];
     vec![
         (
@@ -236,6 +276,33 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                     Command::Edit(EditorAction::SelectAll),
                     ks(CTRL, Key::A),
                 ),
+                MenuEntry::Separator,
+                act(
+                    "Find…",
+                    Command::Find(FindAction::Open { replace: false }),
+                    ks(CTRL, Key::F),
+                ),
+                act(
+                    "Replace…",
+                    Command::Find(FindAction::Open { replace: true }),
+                    ks(CTRL, Key::H),
+                ),
+                act(
+                    "Find Next",
+                    Command::Find(FindAction::Next),
+                    ks(Modifiers::NONE, Key::F3),
+                ),
+                act(
+                    "Find Previous",
+                    Command::Find(FindAction::Prev),
+                    ks(SHIFT, Key::F3),
+                ),
+                act(
+                    "Go to Line…",
+                    Command::Find(FindAction::GoToLine),
+                    ks(CTRL, Key::G),
+                ),
+                MenuEntry::Submenu("Line Operations", line_ops()),
             ],
         ),
         (
@@ -452,7 +519,18 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                 act("Previous Tab", Command::PrevTab, None),
             ],
         ),
-        ("Help", vec![window("Find Action…", SearchEverywhere, None)]),
+        (
+            "Help",
+            vec![
+                window("Find Action…", SearchEverywhere, None),
+                MenuEntry::Separator,
+                act(
+                    "Check for Updates…",
+                    Command::CheckForUpdates { manual: true },
+                    None,
+                ),
+            ],
+        ),
     ]
 }
 

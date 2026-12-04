@@ -1,28 +1,94 @@
-//! Child processes: the Run process (piped stdout/stderr) and Terminal
-//! shells (PTYs). Output arrives over channels and is polled once per frame.
+//! Child processes: the Run process (a pseudo-terminal, or piped
+//! stdin/stdout/stderr) and Terminal shells (PTYs). Output arrives over
+//! channels and is polled once per frame.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, Stdio};
+use std::io::{Read, Write};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use daedalus_core::Command;
-use daedalus_core::run::{Launch, OutputStream};
+use daedalus_core::run::{Launch, OutputStream, RunInput};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 /// Max bytes forwarded to one terminal per frame (keeps frames short when a
 /// program floods the terminal; the rest follows next frame).
 const TERMINAL_BYTES_PER_FRAME: usize = 256 * 1024;
 
+/// After the run's process exits, how long to wait for its output readers
+/// to drain (a grandchild may keep the pipe open; then we stop waiting).
+const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(600);
+
 enum RunEvent {
+    /// A complete line (without its line end).
     Line(OutputStream, String),
+    /// The current line so far, before its newline arrived.
+    Partial(OutputStream, String),
     Exit(Option<i32>),
 }
 
+/// The run's process: a plain child with pipes, or one in a PTY.
+enum RunChild {
+    Pipe(Child),
+    Pty(Box<dyn portable_pty::Child + Send + Sync>),
+}
+
+impl RunChild {
+    fn id(&self) -> Option<u32> {
+        match self {
+            RunChild::Pipe(c) => Some(c.id()),
+            RunChild::Pty(c) => c.process_id(),
+        }
+    }
+
+    /// `Ok(None)` while running.
+    fn try_wait(&mut self) -> std::io::Result<Option<Option<i32>>> {
+        match self {
+            RunChild::Pipe(c) => Ok(c.try_wait()?.map(|st| st.code())),
+            RunChild::Pty(c) => Ok(c.try_wait()?.map(|st| {
+                // portable-pty reports signals as a non-zero code; a signal
+                // ending is "terminated" like for pipes.
+                if st.signal().is_some() {
+                    None
+                } else {
+                    Some(st.exit_code() as i32)
+                }
+            })),
+        }
+    }
+
+    fn kill(&mut self) {
+        if let Some(pid) = self.id() {
+            kill_tree_pid(pid);
+        }
+        match self {
+            RunChild::Pipe(c) => {
+                let _ = c.kill();
+            }
+            RunChild::Pty(c) => {
+                let _ = c.kill();
+            }
+        }
+    }
+}
+
+/// Where typed input goes.
+enum RunStdin {
+    None,
+    Pipe(ChildStdin),
+    Pty {
+        writer: Box<dyn Write + Send>,
+        /// Kept alive for the run: dropping it hangs up the terminal.
+        _master: Box<dyn MasterPty + Send>,
+    },
+}
+
 struct RunProcess {
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<RunChild>>,
+    stdin: RunStdin,
     rx: Receiver<RunEvent>,
     started: Instant,
     stopped: bool,
@@ -52,52 +118,41 @@ impl Processes {
         cfg: &Launch,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> Result<(), String> {
-        let mut cmd = daedalus_core::lsp::tool_command(&cfg.program);
-        cmd.args(&cfg.args)
-            .current_dir(&cfg.cwd)
-            .envs(cfg.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // Own process group, so Stop also ends what `cargo run` spawned.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Cannot start {}: {e}", cfg.program))?;
         let (tx, rx) = std::sync::mpsc::channel();
-        let repaint = Arc::new(repaint);
-        if let Some(out) = child.stdout.take() {
-            spawn_line_reader(out, OutputStream::Stdout, tx.clone(), repaint.clone());
-        }
-        if let Some(err) = child.stderr.take() {
-            spawn_line_reader(err, OutputStream::Stderr, tx.clone(), repaint.clone());
-        }
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(repaint);
+        // Readers still running; the exit is reported once they are done.
+        let readers = Arc::new(AtomicUsize::new(0));
+        let (child, stdin) = match &cfg.input {
+            RunInput::Terminal => start_pty(cfg, &tx, &repaint, &readers)?,
+            RunInput::Pipes | RunInput::File(_) => start_piped(cfg, &tx, &repaint, &readers)?,
+        };
         let child = Arc::new(Mutex::new(child));
         let waiter = child.clone();
         std::thread::Builder::new()
             .name("daedalus-run-wait".into())
             .spawn(move || {
-                loop {
+                let code = loop {
                     // A poisoned lock or a failed wait (child already reaped)
                     // ends the wait too; otherwise this thread polled forever
                     // and the run never finished.
-                    let code = match waiter.lock().map(|mut c| c.try_wait()) {
-                        Ok(Ok(None)) => {
-                            std::thread::sleep(Duration::from_millis(40));
-                            continue;
-                        }
-                        Ok(Ok(Some(st))) => st.code(),
-                        Ok(Err(_)) | Err(_) => None,
-                    };
-                    let _ = tx.send(RunEvent::Exit(code));
-                    repaint();
-                    return;
+                    match waiter.lock().map(|mut c| c.try_wait()) {
+                        Ok(Ok(None)) => std::thread::sleep(Duration::from_millis(40)),
+                        Ok(Ok(Some(code))) => break code,
+                        Ok(Err(_)) | Err(_) => break None,
+                    }
+                };
+                // Let the readers deliver the last output before the exit line.
+                let deadline = Instant::now() + DRAIN_AFTER_EXIT;
+                while readers.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
+                let _ = tx.send(RunEvent::Exit(code));
+                repaint();
             })
             .map_err(|e| e.to_string())?;
         self.run = Some(RunProcess {
             child,
+            stdin,
             rx,
             started: Instant::now(),
             stopped: false,
@@ -109,7 +164,24 @@ impl Processes {
     pub fn run_pid(&self) -> Option<u32> {
         let run = self.run.as_ref()?;
         let child = run.child.lock().ok()?;
-        Some(child.id())
+        child.id()
+    }
+
+    /// Typed input for the running program; `close` ends its input (pipes).
+    pub fn write_run_input(&mut self, bytes: &[u8], close: bool) {
+        let Some(run) = &mut self.run else {
+            return;
+        };
+        let ok = match &mut run.stdin {
+            RunStdin::None => true,
+            RunStdin::Pipe(w) => w.write_all(bytes).and_then(|_| w.flush()).is_ok(),
+            RunStdin::Pty { writer, .. } => {
+                writer.write_all(bytes).and_then(|_| writer.flush()).is_ok()
+            }
+        };
+        if (close || !ok) && matches!(run.stdin, RunStdin::Pipe(_)) {
+            run.stdin = RunStdin::None;
+        }
     }
 
     pub fn stop_run(&mut self) {
@@ -118,22 +190,27 @@ impl Processes {
         };
         run.stopped = true;
         if let Ok(mut child) = run.child.lock() {
-            kill_tree(&mut child);
+            child.kill();
         }
     }
 
-    /// Output lines and the exit, as commands for the bus.
+    /// Output lines and the exit, as commands for the bus, in arrival order.
     pub fn poll_run(&mut self, out: &mut Vec<Command>) {
         let Some(run) = &self.run else {
             return;
         };
         let mut lines = Vec::new();
         let mut exit = None;
-        // Drain lines first; the exit event may race ahead of the last lines,
-        // so only finish once the channel is empty after seeing it.
+        let mut seen = 0;
         loop {
             match run.rx.try_recv() {
                 Ok(RunEvent::Line(s, l)) => lines.push((s, l)),
+                Ok(RunEvent::Partial(s, l)) => {
+                    if !lines.is_empty() {
+                        out.push(Command::RunOutput(std::mem::take(&mut lines)));
+                    }
+                    out.push(Command::RunPartial(s, l));
+                }
                 Ok(RunEvent::Exit(code)) => exit = Some(code),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -141,7 +218,8 @@ impl Processes {
                     break;
                 }
             }
-            if lines.len() >= 5_000 {
+            seen += 1;
+            if seen >= 5_000 {
                 break;
             }
         }
@@ -149,15 +227,6 @@ impl Processes {
             out.push(Command::RunOutput(lines));
         }
         if let Some(code) = exit {
-            // Give the reader threads a moment to deliver trailing output.
-            std::thread::sleep(Duration::from_millis(5));
-            let mut tail = Vec::new();
-            while let Ok(RunEvent::Line(s, l)) = run.rx.try_recv() {
-                tail.push((s, l));
-            }
-            if !tail.is_empty() {
-                out.push(Command::RunOutput(tail));
-            }
             out.push(Command::RunFinished {
                 code,
                 millis: run.started.elapsed().as_millis() as u64,
@@ -321,22 +390,28 @@ impl Drop for Processes {
 /// Kill `child` and what it started: the process group on Unix (the child
 /// leads its own, see `start_run`), the process tree on Windows.
 fn kill_tree(child: &mut Child) {
+    kill_tree_pid(child.id());
+    let _ = child.kill();
+}
+
+/// Signal the process group / tree led by `pid` (the caller then kills
+/// `pid` itself).
+fn kill_tree_pid(pid: u32) {
     #[cfg(unix)]
-    signal_group(child.id());
+    signal_group(pid);
     #[cfg(windows)]
     {
         // Before `kill`: taskkill finds the tree through the live parent.
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = daedalus_core::lsp::tool_command("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
-    let _ = child.kill();
 }
 
 /// Run `launch` to completion and return its combined output; Err when it
@@ -455,34 +530,200 @@ fn signal_group(pid: u32) {
         .status();
 }
 
-fn spawn_line_reader(
+/// Start `cfg` with piped stdout/stderr and a writable (or file-fed) stdin.
+fn start_piped(
+    cfg: &Launch,
+    tx: &Sender<RunEvent>,
+    repaint: &Arc<dyn Fn() + Send + Sync>,
+    readers: &Arc<AtomicUsize>,
+) -> Result<(RunChild, RunStdin), String> {
+    let batch = match &cfg.input {
+        RunInput::File(path) => {
+            Some(std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?)
+        }
+        _ => None,
+    };
+    let mut cmd = daedalus_core::lsp::tool_command(&cfg.program);
+    cmd.args(&cfg.args)
+        .current_dir(&cfg.cwd)
+        .envs(cfg.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Own process group, so Stop also ends what `cargo run` spawned.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Cannot start {}: {e}", cfg.program))?;
+    if let Some(out) = child.stdout.take() {
+        spawn_reader(
+            out,
+            OutputStream::Stdout,
+            tx.clone(),
+            repaint.clone(),
+            readers,
+        );
+    }
+    if let Some(err) = child.stderr.take() {
+        spawn_reader(
+            err,
+            OutputStream::Stderr,
+            tx.clone(),
+            repaint.clone(),
+            readers,
+        );
+    }
+    let stdin = child.stdin.take();
+    let stdin = match (batch, stdin) {
+        // Batch input from its own thread: a program that writes before it
+        // reads must not deadlock against a full pipe. Dropping the handle
+        // afterwards is the end of input.
+        (Some(bytes), Some(mut w)) => {
+            let _ = std::thread::Builder::new()
+                .name("daedalus-run-in".into())
+                .spawn(move || {
+                    let _ = w.write_all(&bytes);
+                });
+            RunStdin::None
+        }
+        (None, Some(w)) => RunStdin::Pipe(w),
+        (_, None) => RunStdin::None,
+    };
+    Ok((RunChild::Pipe(child), stdin))
+}
+
+/// Start `cfg` in a pseudo-terminal: the program sees a TTY, so C stdio
+/// flushes per line, prompts appear at once and input is echoed in order.
+fn start_pty(
+    cfg: &Launch,
+    tx: &Sender<RunEvent>,
+    repaint: &Arc<dyn Fn() + Send + Sync>,
+    readers: &Arc<AtomicUsize>,
+) -> Result<(RunChild, RunStdin), String> {
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 50,
+            cols: 200,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("Cannot open a PTY: {e}"))?;
+    // Resolve like `tool_command` does: the toolchain PATH, not the IDE's.
+    let program = if cfg.program.contains(['/', '\\']) {
+        cfg.program.clone()
+    } else {
+        daedalus_core::lsp::locate_exe(&cfg.program)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| cfg.program.clone())
+    };
+    let mut cmd = CommandBuilder::new(&program);
+    cmd.args(&cfg.args);
+    cmd.cwd(&cfg.cwd);
+    cmd.env("PATH", daedalus_core::lsp::tool_path());
+    for (k, v) in daedalus_core::lsp::tool_env() {
+        cmd.env(k, v);
+    }
+    // No cursor tricks or colours: the console shows plain lines.
+    cmd.env("TERM", "dumb");
+    for (k, v) in &cfg.env {
+        cmd.env(k, v);
+    }
+    // The child leads a new session, so its pid is its process group and
+    // Stop ends the whole tree.
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("Cannot start {}: {e}", cfg.program))?;
+    drop(pair.slave);
+    let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    spawn_reader(
+        reader,
+        OutputStream::Stdout,
+        tx.clone(),
+        repaint.clone(),
+        readers,
+    );
+    Ok((
+        RunChild::Pty(child),
+        RunStdin::Pty {
+            writer,
+            _master: pair.master,
+        },
+    ))
+}
+
+/// Read `stream` in chunks and split it into lines. Text after the last
+/// newline is sent as a `Partial` right away, so a prompt such as
+/// `input("Name: ")` shows before the user answers it.
+fn spawn_reader(
     stream: impl Read + Send + 'static,
     which: OutputStream,
     tx: Sender<RunEvent>,
-    repaint: Arc<impl Fn() + Send + Sync + 'static>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
+    readers: &Arc<AtomicUsize>,
 ) {
-    let _ = std::thread::Builder::new()
+    readers.fetch_add(1, Ordering::AcqRel);
+    let done = readers.clone();
+    let spawned = std::thread::Builder::new()
         .name("daedalus-run-out".into())
         .spawn(move || {
-            let mut reader = BufReader::new(stream);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match reader.read_until(b'\n', &mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let line = String::from_utf8_lossy(&buf);
-                        let line = line.trim_end_matches(['\n', '\r']);
-                        // Progress bars redraw with \r: keep the final state.
-                        let line = line.rsplit('\r').next().unwrap_or(line).to_owned();
-                        if tx.send(RunEvent::Line(which, line)).is_err() {
-                            break;
-                        }
-                        repaint();
-                    }
-                }
-            }
+            read_lines(stream, which, &tx, &*repaint);
+            done.fetch_sub(1, Ordering::AcqRel);
         });
+    if spawned.is_err() {
+        readers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn read_lines(
+    mut stream: impl Read,
+    which: OutputStream,
+    tx: &Sender<RunEvent>,
+    repaint: &(dyn Fn() + Send + Sync),
+) {
+    let mut buf = [0u8; 16 * 1024];
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let mut rest = &buf[..n];
+        while let Some(i) = rest.iter().position(|&b| b == b'\n') {
+            line.extend_from_slice(&rest[..i]);
+            let text = String::from_utf8_lossy(&line);
+            let text = daedalus_core::run::visible_line(&text).to_owned();
+            line.clear();
+            if tx.send(RunEvent::Line(which, text)).is_err() {
+                return;
+            }
+            rest = &rest[i + 1..];
+        }
+        line.extend_from_slice(rest);
+        if !line.is_empty() {
+            // A multi-byte character may be split across reads: hold back
+            // an incomplete tail until the next chunk.
+            let valid = match std::str::from_utf8(&line) {
+                Ok(s) => s.len(),
+                Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                Err(_) => line.len(),
+            };
+            let text = String::from_utf8_lossy(&line[..valid]);
+            let text = daedalus_core::run::visible_line(&text).to_owned();
+            if tx.send(RunEvent::Partial(which, text)).is_err() {
+                return;
+            }
+        }
+        repaint();
+    }
+    if !line.is_empty() {
+        let text = String::from_utf8_lossy(&line);
+        let text = daedalus_core::run::visible_line(&text).to_owned();
+        let _ = tx.send(RunEvent::Line(which, text));
+    }
+    repaint();
 }
 
 #[cfg(all(test, unix))]
@@ -496,7 +737,166 @@ mod tests {
             args: args.iter().map(|s| s.to_string()).collect(),
             cwd: std::env::temp_dir(),
             env: vec![],
+            input: RunInput::Pipes,
         }
+    }
+
+    fn with_input(program: &str, args: &[&str], input: RunInput) -> Launch {
+        Launch {
+            input,
+            ..cfg(program, args)
+        }
+    }
+
+    /// Poll until `pred` holds for the commands seen so far.
+    fn poll_until(p: &mut Processes, all: &mut Vec<Command>, pred: impl Fn(&[Command]) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            p.poll_run(all);
+            if pred(all) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("condition not reached: {all:?}");
+    }
+
+    /// Feed run commands through a real `RunState`, the way the app does.
+    /// `typed`: (number of commands seen when the text was sent, text).
+    fn console(cmds: &[Command], input: &RunInput, typed: &[(usize, &str)]) -> Vec<String> {
+        let mut st = daedalus_core::state::RunState::default();
+        st.reset_io(input);
+        for (i, c) in cmds.iter().enumerate() {
+            for (_, t) in typed.iter().filter(|(at, _)| *at == i) {
+                st.typed(t);
+            }
+            match c {
+                Command::RunOutput(l) => {
+                    for (s, t) in l {
+                        st.output(*s, t, true);
+                    }
+                }
+                Command::RunPartial(s, t) => st.output(*s, t, false),
+                _ => {}
+            }
+        }
+        st.console.iter().map(|l| l.text.clone()).collect()
+    }
+
+    #[test]
+    fn prompt_without_newline_shows_before_input() {
+        for input in [RunInput::Pipes, RunInput::Terminal] {
+            let mut p = Processes::default();
+            p.start_run(
+                &with_input(
+                    "sh",
+                    &["-c", "printf 'Name: '; read n; echo \"Hi $n\""],
+                    input.clone(),
+                ),
+                || {},
+            )
+            .unwrap();
+            let mut all = Vec::new();
+            poll_until(&mut p, &mut all, |c| {
+                c.iter()
+                    .any(|c| matches!(c, Command::RunPartial(_, t) if t == "Name: "))
+            });
+            let bytes = daedalus_core::run::input_bytes("Ada", input == RunInput::Terminal);
+            let sent_at = all.len();
+            p.write_run_input(&bytes, false);
+            poll_until(&mut p, &mut all, |c| {
+                c.iter().any(|c| matches!(c, Command::RunFinished { .. }))
+            });
+            let lines = console(&all, &input, &[(sent_at, "Ada")]);
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            if input == RunInput::Terminal {
+                // The terminal echo completes the prompt line in place.
+                assert_eq!(lines, ["Name: Ada", "Hi Ada"], "{input:?}");
+            } else {
+                // Prompt, the typed line, then the output: in order, no repeat.
+                assert_eq!(lines, ["Name: ", "Ada", "Hi Ada"], "{input:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn eof_closes_piped_input() {
+        let mut p = Processes::default();
+        p.start_run(&cfg("sh", &["-c", "cat; echo done"]), || {})
+            .unwrap();
+        p.write_run_input(b"a\nb\n", true);
+        let cmds = run_to_end(&mut p);
+        let lines = console(&cmds, &RunInput::Pipes, &[]);
+        assert_eq!(lines, ["a", "b", "done"]);
+    }
+
+    #[test]
+    fn terminal_eof_ends_input() {
+        let mut p = Processes::default();
+        p.start_run(
+            &with_input(
+                "sh",
+                &["-c", "cat >/dev/null; echo done"],
+                RunInput::Terminal,
+            ),
+            || {},
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        p.write_run_input(daedalus_core::run::terminal_eof(), false);
+        let cmds = run_to_end(&mut p);
+        let lines = console(&cmds, &RunInput::Terminal, &[]);
+        assert!(lines.iter().any(|l| l == "done"), "{lines:?}");
+    }
+
+    #[test]
+    fn batch_input_comes_from_a_file() {
+        let dir = std::env::temp_dir().join(format!("daedalus-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("in.txt");
+        std::fs::write(&file, "3\n4\n").unwrap();
+        let mut p = Processes::default();
+        p.start_run(
+            &with_input(
+                "sh",
+                &["-c", "read a; read b; echo $((a+b)); echo oops >&2"],
+                RunInput::File(file),
+            ),
+            || {},
+        )
+        .unwrap();
+        let cmds = run_to_end(&mut p);
+        let _ = std::fs::remove_dir_all(&dir);
+        let lines: Vec<_> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::RunOutput(l) => Some(l.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(
+            lines.contains(&(OutputStream::Stdout, "7".into())),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&(OutputStream::Stderr, "oops".into())));
+    }
+
+    #[test]
+    fn terminal_run_reports_exit_code_and_output() {
+        let mut p = Processes::default();
+        p.start_run(
+            &with_input("sh", &["-c", "echo one; exit 4"], RunInput::Terminal),
+            || {},
+        )
+        .unwrap();
+        let cmds = run_to_end(&mut p);
+        let lines = console(&cmds, &RunInput::Terminal, &[]);
+        assert!(lines.iter().any(|l| l == "one"), "{lines:?}");
+        assert!(matches!(
+            cmds.last(),
+            Some(Command::RunFinished { code: Some(4), .. })
+        ));
     }
 
     fn run_to_end(p: &mut Processes) -> Vec<Command> {

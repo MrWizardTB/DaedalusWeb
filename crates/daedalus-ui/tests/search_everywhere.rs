@@ -100,7 +100,9 @@ fn empty_query_lists_open_files_first() {
     h.frame(vec![]);
     let (_, texts) = h.frame(vec![]);
     let open = texts.iter().position(|t| t == "open.rs");
-    let first_action = texts.iter().position(|t| t == "New Project");
+    // The first action row (its kind line reads "Action…"); which action
+    // comes first depends on the edition's languages.
+    let first_action = texts.iter().position(|t| t.starts_with("Action"));
     assert!(open.is_some(), "open file missing: {texts:?}");
     assert!(open < first_action, "{texts:?}");
 }

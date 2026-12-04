@@ -144,7 +144,7 @@ fn main() {
             "#E0A458",
             "daedalus".to_string(),
             "[]".to_string(),
-            "[\"gradle\", \"maven\", \"database\"]".to_string(),
+            "[\"gradle\", \"maven\", \"database\", \"website\"]".to_string(),
         ),
     };
     let _ = write!(

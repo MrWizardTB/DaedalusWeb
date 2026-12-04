@@ -19,7 +19,9 @@ pub mod structure;
 pub mod terminal;
 pub mod themes;
 pub mod toolchains;
+pub mod updates;
 pub mod vcs;
+pub mod website;
 pub mod welcome;
 
 // The language layer, under the same paths as inside this crate.

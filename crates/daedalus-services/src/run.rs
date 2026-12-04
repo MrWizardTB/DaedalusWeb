@@ -120,6 +120,13 @@ pub struct RunConfig {
     pub activate_tool_window: bool,
     /// Starting while this configuration runs restarts it instead of refusing.
     pub restart_if_running: bool,
+    /// Run the program in a pseudo-terminal: prompts without a newline show
+    /// at once and C/C++ stdio is line-buffered (stdout and stderr merge).
+    /// Off: separate pipes, stderr in red.
+    pub emulate_terminal: bool,
+    /// Batch input: a file (`$PROJECT_DIR$`-relative or absolute) sent to the
+    /// program's stdin, which is then closed. Empty: type input in the console.
+    pub redirect_input: String,
 }
 
 impl Default for RunConfig {
@@ -140,6 +147,29 @@ impl RunConfig {
             save_before_launch: true,
             activate_tool_window: true,
             restart_if_running: false,
+            emulate_terminal: true,
+            redirect_input: String::new(),
+        }
+    }
+
+    /// Where the program's stdin comes from.
+    pub fn input(&self, root: &Path) -> RunInput {
+        let file = self.redirect_input.trim();
+        if !file.is_empty() {
+            let expanded = match file.strip_prefix(PROJECT_DIR) {
+                Some(rest) => root.join(rest.trim_start_matches(['/', '\\'])),
+                None => PathBuf::from(file),
+            };
+            let path = if expanded.is_absolute() {
+                expanded
+            } else {
+                root.join(expanded)
+            };
+            RunInput::File(path)
+        } else if self.emulate_terminal {
+            RunInput::Terminal
+        } else {
+            RunInput::Pipes
         }
     }
 
@@ -234,12 +264,19 @@ impl RunConfig {
             }
         };
         extra_env.extend(env);
+        let input = self.input(root);
+        if let RunInput::File(path) = &input
+            && !path.is_file()
+        {
+            return Err(format!("Input file not found: {}", path.display()));
+        }
         Ok(Launch {
             name: self.name.clone(),
             program,
             args,
             cwd,
             env: extra_env,
+            input,
         })
     }
 
@@ -291,14 +328,36 @@ fn wrapper_or(root: &Path, use_wrapper: bool, wrapper: &str, tool: &str) -> Stri
     }
 }
 
+/// Where a run's stdin comes from and how its output is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RunInput {
+    /// Pseudo-terminal: interactive, prompts flush, the terminal echoes input.
+    #[default]
+    Terminal,
+    /// Piped stdin/stdout/stderr: interactive, stderr kept apart.
+    Pipes,
+    /// Piped, stdin fed from this file and then closed (batch input).
+    File(PathBuf),
+}
+
+impl RunInput {
+    /// The console accepts typed input for this run.
+    pub fn interactive(&self) -> bool {
+        !matches!(self, RunInput::File(_))
+    }
+}
+
 /// A process ready to start.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
     pub name: String,
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Only the Run pipeline uses this; `capture` and debug preparation
+    /// always run without input.
+    pub input: RunInput,
 }
 
 impl Launch {
@@ -694,6 +753,7 @@ pub fn file_launch_with(
             args,
             cwd: cwd.clone(),
             env: Vec::new(),
+            input: RunInput::Terminal,
         }
     };
     // #!/usr/bin/env python3 -u  →  /usr/bin/env python3 -u <file>
@@ -753,6 +813,7 @@ pub fn file_launch_with(
                 args: vec!["-c".into(), script.into(), "sh".into(), file, out],
                 cwd,
                 env: Vec::new(),
+                input: RunInput::Terminal,
             })
         }
     }
@@ -836,12 +897,17 @@ pub enum ConsoleKind {
     Warning,
     Error,
     Info,
+    /// What the user typed into the running program.
+    Input,
 }
 
 #[derive(Clone, Debug)]
 pub struct ConsoleLine {
     pub kind: ConsoleKind,
     pub text: String,
+    /// Byte offset where echoed user input starts in `text` (a terminal
+    /// prints the prompt and the typed answer on one line).
+    pub input_from: Option<usize>,
 }
 
 impl ConsoleLine {
@@ -849,8 +915,30 @@ impl ConsoleLine {
         Self {
             kind,
             text: text.into(),
+            input_from: None,
         }
     }
+}
+
+/// Bytes to write for one line of typed input. Terminals send Enter as
+/// `\r` (the line discipline / ConPTY turn it into a newline); pipes get `\n`.
+pub fn input_bytes(text: &str, terminal: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 1);
+    out.extend_from_slice(text.as_bytes());
+    out.push(if terminal { b'\r' } else { b'\n' });
+    out
+}
+
+/// End-of-input for a terminal: Ctrl+D on Unix, Ctrl+Z Enter on Windows.
+pub fn terminal_eof() -> &'static [u8] {
+    if cfg!(windows) { b"\x1a\r" } else { b"\x04" }
+}
+
+/// Text that has arrived on one stream since its last newline: the part
+/// after the last `\r` (progress bars redraw a line), without the line end.
+pub fn visible_line(raw: &str) -> &str {
+    let line = raw.trim_end_matches(['\n', '\r']);
+    line.rsplit('\r').next().unwrap_or(line)
 }
 
 #[cfg(test)]
@@ -1073,6 +1161,35 @@ mod tests {
         assert_eq!(classify(Stdout, "BUILD SUCCESSFUL in 1s"), Success);
         assert_eq!(classify(Stdout, "Shortest path: 187"), Normal);
         assert_eq!(classify(Stderr, "panicked at main.rs"), Error);
+    }
+
+    #[test]
+    fn run_input_modes() {
+        let root = Path::new("/p");
+        let mut c = RunConfig::new("app", RunKind::Shell);
+        assert_eq!(c.input(root), RunInput::Terminal);
+        c.emulate_terminal = false;
+        assert_eq!(c.input(root), RunInput::Pipes);
+        c.redirect_input = "$PROJECT_DIR$/tests/in.txt".into();
+        assert_eq!(c.input(root), RunInput::File("/p/tests/in.txt".into()));
+        c.redirect_input = "in.txt".into();
+        assert_eq!(c.input(root), RunInput::File("/p/in.txt".into()));
+        // Old run.toml files without the new keys get a terminal.
+        let old: RunConfig =
+            toml::from_str("name = \"x\"\nkind = \"Shell\"\ncommand = \"ls\"").unwrap();
+        assert!(old.emulate_terminal && old.redirect_input.is_empty());
+        assert_eq!(input_bytes("hi", true), b"hi\r");
+        assert_eq!(input_bytes("hi", false), b"hi\n");
+        assert_eq!(visible_line("10%\r55%\r100%\r\n"), "100%");
+    }
+
+    #[test]
+    fn missing_input_file_is_an_error() {
+        let mut c = RunConfig::new("app", RunKind::Shell);
+        c.command = "cat".into();
+        c.redirect_input = "/nonexistent/daedalus-in.txt".into();
+        let e = c.launch(Path::new("/tmp"), &Config::default()).unwrap_err();
+        assert!(e.contains("Input file not found"), "{e}");
     }
 
     #[test]

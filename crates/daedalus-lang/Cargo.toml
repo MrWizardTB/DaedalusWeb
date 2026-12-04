@@ -65,6 +65,8 @@ edition-mobile = ["grammar-md"]
 edition-devops = ["grammar-bash", "grammar-json", "grammar-toml", "grammar-md"]
 edition-php = ["grammar-php", "grammar-html", "grammar-css", "grammar-javascript", "grammar-typescript", "grammar-json", "grammar-md"]
 edition-data = ["grammar-json", "grammar-md", "grammar-toml"]
+# Notepad++-style: every grammar, no language-specific tool windows.
+edition-lite = ["all-grammars"]
 
 
 [lints]

@@ -86,7 +86,8 @@ fn every_gate_follows_the_edition_list() {
         as_edition(e.slug, || {
             let mut buf = crate::TextBuffer::from_text("x");
             for &(file, lang) in SAMPLES {
-                let ok = e.languages.contains(&lang.display_name());
+                // An empty list (Daedalus Lite) means every language.
+                let ok = e.languages.is_empty() || e.languages.contains(&lang.display_name());
                 assert_eq!(allows(lang), ok, "{} / {file}", e.slug);
                 // Detection, grammar and server all agree with the list.
                 let seen = Language::from_path(Path::new(file));

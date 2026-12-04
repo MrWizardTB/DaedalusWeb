@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Corner badge per edition slug, so icons differ in more than colour.
 BADGES = {"web": "WEB", "java": "JAVA", "cs": "C#", "c": "C", "cpp": "C++", "asm": "ASM",
           "rust": "RS", "python": "PY", "ruby": "RB", "lua": "LUA", "go": "GO",
-          "embedded": "EMB", "functional": "FN", "mobile": "APP", "devops": "OPS"}
+          "embedded": "EMB", "functional": "FN", "mobile": "APP", "devops": "OPS", "lite": "LT"}
 BADGE = ""
 
 

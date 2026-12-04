@@ -231,6 +231,7 @@ pub fn debug_plan(
                 ],
                 cwd: root.to_path_buf(),
                 env: Vec::new(),
+                ..Default::default()
             };
             let (kind, adapter, adapter_args) = native_adapter(config)?;
             Ok((

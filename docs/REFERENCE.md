@@ -51,6 +51,9 @@ Dev switches (for layout checks):
 * `DAEDALUS_SHOW="Search Everywhere"` — open a window (by title) at start-up.
 * `DAEDALUS_CONFIG_DIR=/some/dir` — use another settings directory.
 * `DAEDALUS_RUN=1` — start the project's run configuration after opening it.
+* `DAEDALUS_NO_UPDATE_CHECK=1` — skip the once-a-day update check at start-up.
+* `DAEDALUS_UPDATE_FEED=/path/updates.json` — read the update feed from a file
+  (try a feed before publishing it; Help › Check for Updates… shows the result).
 
 ## Settings
 

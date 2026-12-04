@@ -579,6 +579,13 @@ impl TextBuffer {
         });
     }
 
+    /// Edit › Line Endings: replace the text with `text` (the same text with
+    /// its breaks converted) and write `ending` from now on. One undo step.
+    pub fn convert_line_endings(&mut self, ending: LineEnding, text: &str) {
+        self.replace_all(text);
+        self.line_ending = ending;
+    }
+
     /// Replace non-overlapping char ranges (Rename Symbol) as one undo
     /// step. The caret keeps its place relative to the text around it.
     pub fn replace_ranges(&mut self, mut edits: Vec<(Range<usize>, String)>) {

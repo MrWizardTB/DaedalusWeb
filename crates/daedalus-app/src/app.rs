@@ -157,6 +157,11 @@ impl DaedalusApp {
     /// `daedalus <dir>` opens a project; `daedalus <file>` opens its folder and the file.
     fn with_startup_path(mut self) -> Self {
         self.open_startup_path();
+        // Once a day, if allowed (Settings › Tools › Updates).
+        // `DAEDALUS_NO_UPDATE_CHECK=1` turns it off (tests, layout checks).
+        if std::env::var_os("DAEDALUS_NO_UPDATE_CHECK").is_none() {
+            self.bus.push(Command::CheckForUpdates { manual: false });
+        }
         // `DAEDALUS_SHOW=<window title>`: open a window at start-up (layout checks).
         if let Ok(title) = std::env::var("DAEDALUS_SHOW")
             && let Some(w) = daedalus_core::WindowId::ALL
@@ -233,7 +238,8 @@ impl DaedalusApp {
             || self.state.file_prompt.is_some()
             || self.state.pending_delete.is_some()
             || self.state.vcs.pending_rollback.is_some()
-            || self.state.clone_dialog.is_some();
+            || self.state.clone_dialog.is_some()
+            || self.state.update.open;
         if modal {
             return;
         }
@@ -243,7 +249,8 @@ impl DaedalusApp {
         if daedalus_ui::actions::recording() {
             return;
         }
-        let terminal_focused = daedalus_ui::windows::terminal::is_focused(ctx);
+        let terminal_focused = daedalus_ui::windows::terminal::is_focused(ctx)
+            || daedalus_ui::windows::main_window::run_input_focused(ctx);
         let keymap = &self.keymap;
         let bus = &mut self.bus;
         ctx.input_mut(|i| {
@@ -709,6 +716,64 @@ impl DaedalusApp {
                 }
             }
             Command::StopRun => self.processes.stop_run(),
+            Command::WriteRunInput { bytes, close } => {
+                self.processes.write_run_input(&bytes, close)
+            }
+            Command::FetchUpdate { manual } => {
+                let started = self.spawn_job(ctx, "update-check", move |send| {
+                    let (slug, version) = daedalus_core::updates::this_product();
+                    send(Command::UpdateChecked {
+                        manual,
+                        result: Box::new(daedalus_core::updates::check(slug, version)),
+                    });
+                });
+                if let Err(e) = started {
+                    self.bus.push(Command::UpdateChecked {
+                        manual,
+                        result: Box::new(Err(e)),
+                    });
+                }
+            }
+            Command::InstallUpdate(info) => {
+                let Some(dirs) = daedalus_core::edition::Dirs::current() else {
+                    self.bus.push(Command::UpdateInstalled(Err(
+                        "No cache folder for the download".into(),
+                    )));
+                    return;
+                };
+                let work = dirs.cache.join("update").join(&info.version);
+                let started = self.spawn_job(ctx, "update-install", move |send| {
+                    let result = daedalus_core::updates::install(&info, &work, &|line| {
+                        send(Command::UpdateProgress(line.to_owned()))
+                    });
+                    send(Command::UpdateInstalled(result));
+                });
+                if let Err(e) = started {
+                    self.bus.push(Command::UpdateInstalled(Err(e)));
+                }
+            }
+            Command::RestartApp => {
+                // The new program opens the same project, then this one quits.
+                let mut cmd = match std::env::current_exe() {
+                    Ok(exe) => std::process::Command::new(exe),
+                    Err(e) => {
+                        self.state.report(format!("Cannot restart: {e}"), true);
+                        return;
+                    }
+                };
+                if let Some(root) = &self.state.project.root {
+                    cmd.arg(root);
+                }
+                match cmd
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                {
+                    Ok(_) => self.bus.push(Command::ForceQuit),
+                    Err(e) => self.state.report(format!("Cannot restart: {e}"), true),
+                }
+            }
             Command::CreateProject(spec) => {
                 let started = self.spawn_job(ctx, "create", move |send| {
                     let result = daedalus_core::new_project::create(&spec, |step| {

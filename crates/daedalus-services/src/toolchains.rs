@@ -465,7 +465,12 @@ fn fetch_text(url: &str) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|e| e.to_string())
 }
 
-fn download(url: &str, to: &Path, sha256: &str, progress: &dyn Fn(&str)) -> Result<(), String> {
+pub(crate) fn download(
+    url: &str,
+    to: &Path,
+    sha256: &str,
+    progress: &dyn Fn(&str),
+) -> Result<(), String> {
     if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!(
             "No valid SHA-256 published for {url}; not installing."

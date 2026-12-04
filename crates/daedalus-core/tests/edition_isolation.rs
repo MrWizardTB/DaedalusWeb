@@ -338,7 +338,7 @@ fn curation_filters_by_edition() {
         for l in Language::every().filter(|l| *l != Language::PlainText) {
             assert_eq!(
                 edition::allows_in(Some(e), l),
-                e.languages.contains(&l.display_name()),
+                e.languages.is_empty() || e.languages.contains(&l.display_name()),
                 "{} / {}",
                 e.slug,
                 l.display_name()

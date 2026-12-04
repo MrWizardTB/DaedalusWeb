@@ -11,3 +11,4 @@
 10	devops	Daedalus DevOps & Data	dev.daedalus.IDEA.DevOps	#9B6BDB	Shell Script,Dockerfile,YAML,Terraform,JSON,TOML,SQL,Markdown	database	SQL, Shell, Dockerfile, YAML, Terraform
 11	php	Daedalus PHP	dev.daedalus.IDEA.PHP	#B994C8	PHP,SQL,HTML,CSS,SCSS,Less,JavaScript,TypeScript,JSON,Markdown	database	PHP 8, Laravel/Slim/Symfony, HTML/CSS/JS, MySQL & SQL
 12	data	Daedalus Data	dev.daedalus.IDEA.Data	#4DB6E8	SQL,JSON,YAML,TOML,XML,Markdown	database	SQL, SQLite & MySQL, JSON, YAML
+13	lite	Daedalus Lite	dev.daedalus.IDEA.Lite	#7FB77E		website	Lightweight editor for every language, with website release tools
