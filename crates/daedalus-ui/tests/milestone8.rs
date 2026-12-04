@@ -438,11 +438,15 @@ fn plugins_lists_detects_installs_and_disables() {
         &format!("All ({total})"),
         "Missing (",
         "Languages",
-        "Debugging",
         "Built in",
     ] {
         assert!(h.has(s), "{s:?} missing: {:?}", h.texts);
     }
+    // Empty categories are hidden: Debugging shows only where a debugger fits.
+    let debuggers = daedalus_core::plugins::catalog()
+        .iter()
+        .any(|p| p.category == daedalus_core::plugins::PluginCategory::Debugging);
+    assert_eq!(h.has("Debugging"), debuggers);
     // Only this edition's servers and debuggers are listed.
     for (row, lang) in [
         ("Rust (rust-analyzer)", daedalus_core::Language::Rust),
@@ -456,8 +460,10 @@ fn plugins_lists_detects_installs_and_disables() {
     assert!(!h.has("Install sets it up") && !h.has("Installing"));
     assert!(h.has("Daedalus never downloads language servers"));
 
-    h.click("Debugging");
-    assert!(!h.has("Rust (rust-analyzer)"));
+    if debuggers {
+        h.click("Debugging");
+        assert!(!h.has("Rust (rust-analyzer)"));
+    }
     use daedalus_core::Language::{C, Cpp, Go, Rust};
     if !daedalus_core::edition::allows_any(&[C, Cpp, Go, Rust]) {
         // gdb and lldb debug native code only; editions without it lack them.
