@@ -20,6 +20,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The DaedalusPlugins tag this release builds with (Cargo.toml: path = "../DaedalusPlugins").
+  PLUGINS_REF: v4.0.0
 
 jobs:
   # Tests once (all-languages build + isolation suite), and picks the editions.
@@ -29,6 +31,9 @@ jobs:
       editions: ${{ steps.pick.outputs.editions }}
     steps:
       - uses: actions/checkout@v4
+      - name: Shared plugins (DaedalusPlugins, next to this repo)
+        shell: bash
+        run: git clone --depth 1 --branch "$PLUGINS_REF" https://github.com/MrWizardTB/DaedalusPlugins.git ../DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
       - name: System libraries
         run: |
@@ -61,6 +66,9 @@ jobs:
       EDITION: ${{ matrix.edition != 'default' && matrix.edition || '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Shared plugins (DaedalusPlugins, next to this repo)
+        shell: bash
+        run: git clone --depth 1 --branch "$PLUGINS_REF" https://github.com/MrWizardTB/DaedalusPlugins.git ../DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -94,6 +102,9 @@ jobs:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Shared plugins (DaedalusPlugins, next to this repo)
+        shell: bash
+        run: git clone --depth 1 --branch "$PLUGINS_REF" https://github.com/MrWizardTB/DaedalusPlugins.git ../DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -135,6 +146,9 @@ jobs:
       HAS_CERT: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Shared plugins (DaedalusPlugins, next to this repo)
+        shell: bash
+        run: git clone --depth 1 --branch "$PLUGINS_REF" https://github.com/MrWizardTB/DaedalusPlugins.git ../DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc

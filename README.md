@@ -21,7 +21,8 @@ No need to build from source: get an installer from
 | Debian / Ubuntu | `daedalus-web_<version>_amd64.deb`, then `sudo apt install ./daedalus-web_*.deb` |
 | Other Linux | `daedalus-web-<version>-linux-x86_64.tar.gz`, unpack and run `./install.sh` |
 
-- **v3** (3.1.0: Find Usages, Rename Symbol, highlights of every use and parameter info from the language server; 3.0: themes, fonts, keymap, dev tools): [latest release](https://github.com/MrWizardTB/DaedalusWeb/releases/latest), branch `v2`.
+- **v4** (4.0.0: shared plugins for Docker, Kubernetes, Spring Boot, Flutter, PostgreSQL, React and 270 more, with a This project tab and a Run menu; scratch files; open file:line from the command line): [latest release](https://github.com/MrWizardTB/DaedalusWeb/releases/latest), branch `v2`.
+- **v3** (3.1.0: Find Usages, Rename Symbol, highlights of every use and parameter info from the language server; 3.0: themes, fonts, keymap, dev tools): [release v3.1.0](https://github.com/MrWizardTB/DaedalusWeb/releases/tag/v3.1.0).
 - **v1** (0.1.0, the original look): [release v0.1.0](https://github.com/MrWizardTB/DaedalusWeb/releases/tag/v0.1.0), branch `v1`.
 
 Builds are unsigned: on Windows choose *More info › Run anyway*; on macOS
