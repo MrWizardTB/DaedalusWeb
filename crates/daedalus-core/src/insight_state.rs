@@ -48,6 +48,17 @@ pub struct UsageItem {
     pub end: usize,
 }
 
+/// A confirmed rename waiting for its closed files to be written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRename {
+    pub old: String,
+    pub new_name: String,
+    /// Edits for files open in tabs, applied once the disk write succeeds.
+    pub open: Vec<lsp::FileEdit>,
+    pub places: usize,
+    pub file_count: usize,
+}
+
 /// The Rename Symbol dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenameState {
@@ -472,23 +483,66 @@ impl AppState {
         }
     }
 
-    /// Apply a rename: open tabs are edited in place (one undo step each),
-    /// other files are written by the app layer.
+    /// Apply a rename so the project never builds half-renamed: files that
+    /// are not open are written first by the app layer, all or none; only
+    /// when that succeeds are open tabs edited (one undo step each) and
+    /// saved. With no closed files to write, tabs change at once.
     fn apply_rename(&mut self, files: Vec<lsp::FileEdit>) {
         let Some(r) = self.rename.take() else { return };
-        let new_name = r.value.trim().to_owned();
-        let (mut places, file_count) = (0, files.len());
-        let mut on_disk = Vec::new();
-        for f in files {
-            places += f.edits.len();
-            let Some(tab) = self
+        let places = files.iter().map(|f| f.edits.len()).sum();
+        let file_count = files.len();
+        let (open, on_disk): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| {
+            self.editors
+                .iter()
+                .any(|t| t.path.as_deref() == Some(f.path.as_path()))
+        });
+        let pending = PendingRename {
+            old: r.old,
+            new_name: r.value.trim().to_owned(),
+            open,
+            places,
+            file_count,
+        };
+        self.highlights = None;
+        if on_disk.is_empty() {
+            self.finish_rename(pending);
+        } else {
+            self.rename_pending = Some(pending);
+            self.effects.push(Command::WriteFileEdits(on_disk));
+        }
+    }
+
+    /// The app layer wrote (or refused to write) a rename's closed files.
+    pub(crate) fn rename_written(&mut self, result: Result<usize, String>) {
+        let Some(pending) = self.rename_pending.take() else {
+            return;
+        };
+        match result {
+            Ok(_) => self.finish_rename(pending),
+            Err(e) => self.report(
+                format!(
+                    "Rename of {} not applied, no file was changed: {e}",
+                    pending.old
+                ),
+                true,
+            ),
+        }
+    }
+
+    /// Edit and save the open tabs of a rename whose other files are done.
+    fn finish_rename(&mut self, p: PendingRename) {
+        let mut unsaved = Vec::new();
+        for f in p.open {
+            let Some(i) = self
                 .editors
-                .iter_mut()
-                .find(|t| t.path.as_deref() == Some(f.path.as_path()))
+                .iter()
+                .position(|t| t.path.as_deref() == Some(f.path.as_path()))
             else {
-                on_disk.push(f);
+                // Closed meanwhile: its file was not part of the write.
+                unsaved.push(f.path.display().to_string());
                 continue;
             };
+            let tab = &mut self.editors[i];
             let b = &mut tab.buffer;
             let lines = b.len_lines();
             let idx =
@@ -511,21 +565,28 @@ impl AppState {
                 .collect();
             b.replace_ranges(edits);
             tab.sync_syntax();
-        }
-        self.highlights = None;
-        if !on_disk.is_empty() {
-            self.effects.push(Command::WriteFileEdits(on_disk));
+            // Saved now, so a build sees the same names as the other files.
+            if !self.save_tab(i) {
+                unsaved.push(self.editors[i].title.clone());
+            }
         }
         let s = |n: usize| if n == 1 { "" } else { "s" };
-        self.report(
-            format!(
-                "Renamed {} to {new_name}: {places} place{} in {file_count} file{}",
-                r.old,
-                s(places),
-                s(file_count)
-            ),
-            false,
+        let mut msg = format!(
+            "Renamed {} to {}: {} place{} in {} file{}",
+            p.old,
+            p.new_name,
+            p.places,
+            s(p.places),
+            p.file_count,
+            s(p.file_count)
         );
+        if !unsaved.is_empty() {
+            msg.push_str(&format!(
+                "; not saved: {} (use Save All)",
+                unsaved.join(", ")
+            ));
+        }
+        self.report(msg, !unsaved.is_empty());
     }
 
     pub(crate) fn insight_action(&mut self, action: InsightAction) {
@@ -1284,15 +1345,48 @@ mod tests {
             .chain(s.effects.drain(..))
             .collect();
         assert!(s.rename.is_none());
+        // The closed file is written first; the open tab waits for it.
+        assert!(fx.iter().any(|c| matches!(c,
+            Command::WriteFileEdits(f) if f.len() == 1 && f[0].path == std::path::Path::new("/p/b.rs"))));
+        assert!(
+            s.active_tab()
+                .unwrap()
+                .buffer
+                .rope()
+                .to_string()
+                .contains("carve")
+        );
+        // A failed write changes nothing, here or on disk.
+        let pending = s.rename_pending.clone();
+        s.apply(Command::FileEditsWritten(Err(
+            "b.rs: permission denied".into()
+        )));
+        assert!(s.rename_pending.is_none());
+        assert!(
+            s.active_tab()
+                .unwrap()
+                .buffer
+                .rope()
+                .to_string()
+                .contains("carve")
+        );
+        assert!(
+            s.status.activity.contains("no file was changed"),
+            "{}",
+            s.status.activity
+        );
+        // Written: now the open tab follows, and is saved (here /p does
+        // not exist, so the save fails and the status says so).
+        s.rename_pending = pending;
+        s.apply(Command::FileEditsWritten(Ok(1)));
         let t = s.active_tab().unwrap();
         assert_eq!(
             t.buffer.rope().to_string(),
             "fn dig() {}\nfn main() { dig(); }\n"
         );
-        assert!(fx.iter().any(|c| matches!(c,
-            Command::WriteFileEdits(f) if f.len() == 1 && f[0].path == std::path::Path::new("/p/b.rs"))));
         assert!(
-            s.status.activity.contains("3 places in 2 files"),
+            s.status.activity.contains("3 places in 2 files")
+                && s.status.activity.contains("not saved"),
             "{}",
             s.status.activity
         );

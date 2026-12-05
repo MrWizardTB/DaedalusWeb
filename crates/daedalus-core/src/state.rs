@@ -699,6 +699,9 @@ pub struct AppState {
     pub usages: Option<crate::insight_state::UsagesState>,
     /// Rename Symbol dialog.
     pub rename: Option<crate::insight_state::RenameState>,
+    /// A rename whose closed files are being written: its open-tab edits
+    /// wait for `FileEditsWritten`, so tabs and disk change together.
+    pub(crate) rename_pending: Option<crate::insight_state::PendingRename>,
     /// Uses of the name under the caret, highlighted in the editor.
     pub highlights: Option<crate::insight_state::HighlightState>,
     /// Folder browser (File › Open, wizard Browse…) is showing.
@@ -1008,7 +1011,7 @@ impl AppState {
         }
     }
 
-    fn save_tab(&mut self, i: usize) -> bool {
+    pub(crate) fn save_tab(&mut self, i: usize) -> bool {
         let ed = &self.config.editor;
         let (trim, newline) = (ed.trim_trailing_whitespace, ed.ensure_final_newline);
         let Some(tab) = self.editors.get_mut(i) else {
@@ -1505,6 +1508,7 @@ impl AppState {
             },
             Command::InsightResult { seq, result } => self.insight_result(seq, result),
             Command::RenameSymbolInput(v) => self.rename_input(v),
+            Command::FileEditsWritten(result) => self.rename_written(result),
             Command::Diff(a) => self.diff_action(a),
             Command::CompareWithHead => {
                 self.diff_active_tab();

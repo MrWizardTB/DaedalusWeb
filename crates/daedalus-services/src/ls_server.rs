@@ -437,9 +437,33 @@ impl Server {
         if !ls_nav::valid_identifier(language, &new_name) {
             return Err((-32602, format!("{new_name:?} is not a valid name")));
         }
-        let Some((_, hits)) = self.occurrences(params) else {
+        // This server matches names by spelling, not by symbol: across files
+        // it cannot tell two unrelated `getName`s apart, and renaming both
+        // breaks the build. So it renames parameters and locals only (their
+        // function bounds them); anything wider needs a semantic server.
+        let Some((doc, word, line, start, _)) = self.word(params) else {
             return Err((-32602, "nothing to rename here".to_owned()));
         };
+        if intellisense::keywords(language).contains(&word.as_str()) {
+            return Err((-32602, "nothing to rename here".to_owned()));
+        }
+        let Some((range, _)) = ls_nav::local_scope(language, &doc.text, line, start) else {
+            return Err((
+                -32803,
+                format!(
+                    "{word} may be used in other files. The built-in server renames only \
+                     parameters and local variables; install a {} language server \
+                     (Plugins) to rename it everywhere.",
+                    language.display_name()
+                ),
+            ));
+        };
+        let here = Self::uri_of(params);
+        let hits: Vec<Hit> =
+            ls_nav::code_occurrences(language, &doc.text, &word, MAX_HITS, Some(range))
+                .into_iter()
+                .map(|(l, s, e)| (here.clone(), l, s, e))
+                .collect();
         if hits.len() >= MAX_HITS {
             return Err((-32603, "too many occurrences to rename safely".to_owned()));
         }
@@ -1170,10 +1194,15 @@ mod tests {
 
         let mut params = pos.clone();
         params["newName"] = json!("dig");
-        let edit = &s.handle(&req(5, "textDocument/rename", params.clone()))[0]["result"];
+        // A name used across files: refused with a reason, nothing edited
+        // (spelling-based matching would also rename unrelated `carve`s).
+        let out = &s.handle(&req(5, "textDocument/rename", params.clone()))[0];
+        assert!(out["result"].is_null(), "{out}");
         assert!(
-            edit["changes"][&a_uri].is_array() && edit["changes"][&b_uri].is_array(),
-            "{edit}"
+            out["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("language server")),
+            "{out}"
         );
         // Not a name, or a keyword: refused.
         params["newName"] = json!("not valid");

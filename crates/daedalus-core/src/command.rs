@@ -761,8 +761,12 @@ pub enum Command {
     /// Text typed into the Rename Symbol dialog.
     RenameSymbolInput(String),
     /// Rename Symbol: write these edits to files that are not open in a
-    /// tab (effect for the app layer; open tabs are edited in place).
+    /// tab, all or none (effect for the app layer). Answered by
+    /// `FileEditsWritten`; open tabs are edited only after it succeeds.
     WriteFileEdits(Vec<crate::lsp::FileEdit>),
+    /// The app layer's answer to `WriteFileEdits`: how many files changed,
+    /// or why none did.
+    FileEditsWritten(Result<usize, String>),
     InsightResult {
         seq: u64,
         result: crate::lsp::InsightResult,

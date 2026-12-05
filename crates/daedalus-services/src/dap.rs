@@ -590,6 +590,100 @@ impl DapClient {
 
 /// gdb's adapter when gdb ≥ 14 is installed (it has `-i=dap`).
 pub fn find_adapter(kind: AdapterKind) -> Option<(PathBuf, Vec<String>)> {
+    find_adapter_in(kind, None)
+}
+
+/// Python interpreters to try, the project's own first: its virtual
+/// environment (`.venv`, `venv`, `env`; uv makes `.venv`), the active
+/// `VIRTUAL_ENV` / `CONDA_PREFIX`, then `PATH` (pyenv shims are there),
+/// and the `py -3` launcher on Windows. Each comes with the arguments that
+/// go before a script. The Windows Store stub (`…\WindowsApps\python3.exe`,
+/// which only opens the Store) is skipped.
+pub fn python_candidates(root: Option<&Path>) -> Vec<(PathBuf, Vec<String>)> {
+    let in_env = |env: &Path| {
+        if cfg!(windows) {
+            env.join("Scripts").join("python.exe")
+        } else {
+            env.join("bin").join("python")
+        }
+    };
+    let mut found: Vec<PathBuf> = Vec::new();
+    if let Some(r) = root {
+        found.extend([".venv", "venv", "env"].map(|e| in_env(&r.join(e))));
+    }
+    if let Some(v) = std::env::var_os("VIRTUAL_ENV") {
+        found.push(in_env(Path::new(&v)));
+    }
+    if let Some(c) = std::env::var_os("CONDA_PREFIX") {
+        let c = PathBuf::from(c);
+        found.push(if cfg!(windows) {
+            c.join("python.exe")
+        } else {
+            c.join("bin").join("python")
+        });
+    }
+    let mut out: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for p in found.into_iter().filter(|p| p.is_file()) {
+        if !out.iter().any(|(q, _)| *q == p) {
+            out.push((p, Vec::new()));
+        }
+    }
+    for name in ["python3", "python"] {
+        if let Some(p) = crate::lsp::which(name).map(PathBuf::from)
+            && !p.to_string_lossy().contains("WindowsApps")
+            && !out.iter().any(|(q, _)| *q == p)
+        {
+            out.push((p, Vec::new()));
+        }
+    }
+    if cfg!(windows)
+        && let Some(py) = crate::lsp::which("py")
+    {
+        out.push((PathBuf::from(py), vec!["-3".into()]));
+    }
+    out
+}
+
+/// `lldb-dap` on `PATH`, else (macOS) the one Xcode ships, which is not on
+/// `PATH`: `xcrun -f lldb-dap`.
+fn lldb_dap() -> Option<PathBuf> {
+    let which = |exe: &str| crate::lsp::which(exe).map(PathBuf::from);
+    which("lldb-dap")
+        .or_else(|| which("lldb-vscode"))
+        .or_else(|| {
+            if !cfg!(target_os = "macos") {
+                return None;
+            }
+            let out = std::process::Command::new("xcrun")
+                .args(["-f", "lldb-dap"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            (out.status.success() && p.is_file()).then_some(p)
+        })
+}
+
+/// The adapter for `kind`, looking in the project at `root` first where
+/// that matters (Python: the project's interpreter must have debugpy).
+pub fn find_adapter_in(kind: AdapterKind, root: Option<&Path>) -> Option<(PathBuf, Vec<String>)> {
+    if kind == AdapterKind::LldbDap {
+        return lldb_dap().map(|p| (p, Vec::new()));
+    }
+    if kind == AdapterKind::Debugpy {
+        return python_candidates(root).into_iter().find_map(|(py, pre)| {
+            let ok = crate::lsp::tool_command(&py)
+                .args(&pre)
+                .args(["-c", "import debugpy"])
+                .output()
+                .ok()?
+                .status
+                .success();
+            let mut args = pre;
+            args.extend(["-m".into(), "debugpy.adapter".into()]);
+            ok.then_some((py, args))
+        });
+    }
     let which = |exe: &str| crate::lsp::which(exe).map(PathBuf::from);
     match kind {
         AdapterKind::Gdb => {
@@ -610,25 +704,37 @@ pub fn find_adapter(kind: AdapterKind) -> Option<(PathBuf, Vec<String>)> {
                 .unwrap_or(0);
             (major >= 14).then(|| (gdb, vec!["-q".into(), "-i=dap".into()]))
         }
-        AdapterKind::LldbDap => which("lldb-dap")
-            .or_else(|| which("lldb-vscode"))
-            .map(|p| (p, Vec::new())),
-        AdapterKind::Debugpy => {
-            let py = which("python3")?;
-            let ok = crate::lsp::tool_command(&py)
-                .args(["-c", "import debugpy"])
-                .output()
-                .ok()?
-                .status
-                .success();
-            ok.then(|| (py, vec!["-m".into(), "debugpy.adapter".into()]))
-        }
+        // Handled above.
+        AdapterKind::LldbDap | AdapterKind::Debugpy => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_projects_venv_comes_before_path() {
+        let root = std::env::temp_dir().join(format!("daedalus-venv-{}", std::process::id()));
+        let py = if cfg!(windows) {
+            root.join(".venv").join("Scripts").join("python.exe")
+        } else {
+            root.join(".venv").join("bin").join("python")
+        };
+        std::fs::create_dir_all(py.parent().unwrap()).unwrap();
+        std::fs::write(&py, "").unwrap();
+        let c = python_candidates(Some(&root));
+        assert_eq!(
+            c.first().map(|(p, a)| (p, a.len())),
+            Some((&py, 0)),
+            "{c:?}"
+        );
+        assert!(
+            !c.iter()
+                .any(|(p, _)| p.to_string_lossy().contains("WindowsApps"))
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     fn launch(kind: AdapterKind) -> DebugLaunch {
         DebugLaunch {

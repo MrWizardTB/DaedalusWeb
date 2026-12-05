@@ -151,7 +151,13 @@ fn adapter_id(kind: AdapterKind) -> &'static str {
     }
 }
 
-fn adapter(kind: AdapterKind, config: &Config) -> Result<(PathBuf, Vec<String>), String> {
+/// The adapter for `kind`; `root` is the project, where Python looks for
+/// its interpreter (`.venv` first).
+fn adapter(
+    kind: AdapterKind,
+    config: &Config,
+    root: Option<&Path>,
+) -> Result<(PathBuf, Vec<String>), String> {
     // The catalog holds only this edition's plugins (no gdb in Java).
     if crate::plugins::find(adapter_id(kind)).is_none() {
         return Err(format!(
@@ -166,21 +172,23 @@ fn adapter(kind: AdapterKind, config: &Config) -> Result<(PathBuf, Vec<String>),
             kind.name()
         ));
     }
-    crate::dap::find_adapter(kind).ok_or_else(|| match kind {
+    crate::dap::find_adapter_in(kind, root).ok_or_else(|| match kind {
         AdapterKind::Gdb => {
             "Debugging native programs needs gdb 14 or newer (apt install gdb), or lldb-dap"
                 .to_owned()
         }
         AdapterKind::LldbDap => "lldb-dap not found".to_owned(),
-        AdapterKind::Debugpy => "Debugging Python needs debugpy: pip install debugpy".to_owned(),
+        AdapterKind::Debugpy => "Debugging Python needs debugpy in the project's interpreter: \
+             python -m pip install debugpy (inside the project's .venv if it has one)"
+            .to_owned(),
     })
 }
 
 fn native_adapter(config: &Config) -> Result<(AdapterKind, PathBuf, Vec<String>), String> {
-    adapter(AdapterKind::Gdb, config)
+    adapter(AdapterKind::Gdb, config, None)
         .map(|(p, a)| (AdapterKind::Gdb, p, a))
         .or_else(|e| {
-            adapter(AdapterKind::LldbDap, config)
+            adapter(AdapterKind::LldbDap, config, None)
                 .map(|(p, a)| (AdapterKind::LldbDap, p, a))
                 .map_err(|_| e)
         })
@@ -257,7 +265,7 @@ pub fn debug_plan(
                 .find(|w| w.ends_with(".py"))
                 .cloned()
                 .ok_or("Name the Python script to debug in the configuration (…/main.py)")?;
-            let (adapter, adapter_args) = adapter(AdapterKind::Debugpy, config)?;
+            let (adapter, adapter_args) = adapter(AdapterKind::Debugpy, config, Some(root))?;
             Ok((
                 None,
                 DebugLaunch {
