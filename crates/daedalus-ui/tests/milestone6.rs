@@ -295,8 +295,10 @@ fn new_project_wizard_has_the_idea_layout() {
     }
     // Pick a template whose title is not also a Language button ("Shell
     // Script"), then walk the steps.
-    let generator = Template::all()
+    // In display order (the first group), so the card is on screen.
+    let generator = daedalus_core::new_project::generator_groups(h.state.wizard.as_ref().unwrap())
         .into_iter()
+        .flat_map(|(_, v)| v)
         .find(|t| *t != Template::Empty && offers(t.language()) && !langs.contains(&t.title()))
         .unwrap();
     h.click(generator.title());
