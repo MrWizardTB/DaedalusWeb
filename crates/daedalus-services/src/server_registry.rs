@@ -101,7 +101,7 @@ pub static KNOWN: &[ServerEntry] = &[
         BUILTIN_EXE,
         "Daedalus Basic",
         "",
-        "Daedalus (built in: outline, completion, definition, hover, references, scope-aware rename, parameter info, highlights, symbols, syntax errors)",
+        "Daedalus (built in: outline, completion, definition, hover, references, rename of locals, parameter info, highlights, symbols, syntax errors)",
     ),
     e(
         "rust-analyzer",

@@ -32,11 +32,20 @@ pub struct DaedalusApp {
     allow_close: bool,
     /// Where settings are persisted (`None`: no config dir on this system).
     config_path: Option<PathBuf>,
+    /// The settings file as this window last read or wrote it: the base of
+    /// the merge when another window saved in between.
+    config_base: Config,
     /// Zoom factor before the user's UI-zoom setting (`DAEDALUS_PPP`).
     base_zoom: f32,
     applied_zoom_percent: u32,
     /// Theme name and user themes last applied (Settings › Appearance).
     applied_theme: Option<(String, Vec<daedalus_core::themes::ThemeFile>)>,
+    /// User themes read before the first frame when the configured theme is
+    /// not a built-in, so it shows at once instead of after the background
+    /// scan (no flash of Daedalus Dark).
+    startup_themes: Vec<daedalus_core::themes::ThemeFile>,
+    /// The missing theme already reported (once per name).
+    missing_theme_reported: Option<String>,
     /// UI and editor font paths last applied.
     applied_fonts: Option<(String, String)>,
     applied_keymap: Option<std::collections::BTreeMap<String, String>>,
@@ -106,8 +115,25 @@ impl DaedalusApp {
             .unwrap_or(1.0);
         let mut state = AppState::default();
         let config_path = config::config_path();
-        match config_path.as_deref().map(Config::load) {
-            Some(Ok(c)) => state.config = c,
+        match config_path.as_deref().map(Config::load_lenient) {
+            Some(Ok((c, reset))) => {
+                state.config = c;
+                if !reset.is_empty() {
+                    // Only those settings went back to defaults; the file as
+                    // it was stays beside it.
+                    if let Some(p) = &config_path {
+                        let _ = std::fs::copy(p, p.with_extension("toml.bak"));
+                    }
+                    state.report(
+                        format!(
+                            "Settings reset to defaults (invalid values): {}. \
+                             The previous file is config.toml.bak",
+                            reset.join(", ")
+                        ),
+                        true,
+                    );
+                }
+            }
             Some(Err(e)) => {
                 // Keep the unreadable file for the user; start from defaults.
                 if let Some(p) = &config_path {
@@ -120,9 +146,21 @@ impl DaedalusApp {
             }
             None => {}
         }
+        let config_base = state.config.clone();
+        let theme = &state.config.appearance.theme;
+        let startup_themes = if daedalus_ui::theme::BUILT_IN.iter().any(|(n, _)| n == theme) {
+            Vec::new()
+        } else {
+            // Small TOML files only (fonts are still listed in the background).
+            let mut problems = Vec::new();
+            daedalus_core::themes::themes_dir()
+                .map(|d| daedalus_core::themes::scan_themes(&d, &mut problems))
+                .unwrap_or_default()
+        };
         let (jobs_tx, jobs_rx) = std::sync::mpsc::channel();
         let (loaded_tx, loaded_rx) = std::sync::mpsc::channel();
         Self {
+            config_base,
             state,
             bus: CommandBus::new(),
             keymap: daedalus_ui::actions::keymap(),
@@ -135,6 +173,8 @@ impl DaedalusApp {
             base_zoom,
             applied_zoom_percent: 0,
             applied_theme: None,
+            startup_themes,
+            missing_theme_reported: None,
             applied_fonts: None,
             applied_keymap: None,
             last_activity: Instant::now(),
@@ -293,7 +333,7 @@ impl DaedalusApp {
             .appearance
             .as_ref()
             .map(|s| s.themes.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(|| self.startup_themes.clone());
         if self.applied_theme.is_none() && self.state.settings.appearance.is_none() {
             // User themes and fonts are listed once, in the background.
             self.bus.push(Command::ScanAppearance);
@@ -301,6 +341,26 @@ impl DaedalusApp {
         let theme_key = (a.theme.clone(), user);
         if self.applied_theme.as_ref() != Some(&theme_key) {
             let (palette, bad) = daedalus_ui::theme::resolve(&theme_key.0, &theme_key.1);
+            let known = daedalus_ui::theme::BUILT_IN
+                .iter()
+                .any(|(n, _)| *n == theme_key.0)
+                || theme_key.1.iter().any(|t| t.name == theme_key.0);
+            if !known && self.missing_theme_reported.as_ref() != Some(&theme_key.0) {
+                // Shown for this session only: the setting keeps the name,
+                // so the theme comes back once its file is there again.
+                let dir = daedalus_core::themes::themes_dir()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_else(|| "the themes folder".into());
+                self.state.report(
+                    format!(
+                        "Theme \"{}\" was not found in {dir}; showing Daedalus Dark \
+                         until it is back (your setting is kept)",
+                        theme_key.0
+                    ),
+                    true,
+                );
+                self.missing_theme_reported = Some(theme_key.0.clone());
+            }
             if !bad.is_empty() {
                 self.state.report(
                     format!(
@@ -650,13 +710,21 @@ impl DaedalusApp {
             }
             Command::PasteFromClipboard => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
             Command::SaveConfig => {
-                if let Some(path) = &self.config_path
-                    && let Err(e) = self.state.config.save(path)
-                {
-                    self.state.report(
-                        format!("Cannot save settings to {}: {e}", path.display()),
-                        true,
-                    );
+                if let Some(path) = self.config_path.clone() {
+                    // Another window of this IDE may have saved since: keep
+                    // its changes and ours instead of the last writer's only.
+                    if let Ok((on_disk, _)) = Config::load_lenient(&path)
+                        && on_disk != self.config_base
+                    {
+                        self.state.config = self.state.config.merged(&self.config_base, &on_disk);
+                    }
+                    match self.state.config.save(&path) {
+                        Ok(()) => self.config_base = self.state.config.clone(),
+                        Err(e) => self.state.report(
+                            format!("Cannot save settings to {}: {e}", path.display()),
+                            true,
+                        ),
+                    }
                 }
             }
             Command::RunFormatter {
@@ -894,22 +962,9 @@ impl DaedalusApp {
                 }
             }
             Command::WriteFileEdits(files) => {
-                let mut failed = Vec::new();
-                for f in &files {
-                    if let Err(e) = crate::file_edits::apply(f) {
-                        failed.push(format!("{}: {e}", f.path.display()));
-                    }
-                }
-                if let Some(first) = failed.first() {
-                    let more = failed.len() - 1;
-                    let tail = if more > 0 {
-                        format!(" (and {more} more)")
-                    } else {
-                        String::new()
-                    };
-                    self.state
-                        .report(format!("Rename could not change {first}{tail}"), true);
-                }
+                // All files or none; the open tabs follow only on success.
+                let result = crate::file_edits::apply_all(&files);
+                self.bus.push(Command::FileEditsWritten(result));
             }
             Command::VcsRefresh(root) => {
                 if self.vcs_inflight {

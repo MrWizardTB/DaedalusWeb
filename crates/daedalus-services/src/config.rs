@@ -274,14 +274,95 @@ impl Config {
         }
     }
 
-    /// Save atomically, creating the directory if needed.
+    /// Like `from_toml`, but a setting that does not parse (a wrong type, a
+    /// value an older or newer version wrote) falls back to its default on
+    /// its own instead of taking every other setting, the theme included,
+    /// with it. Returns the settings and the names of those reset
+    /// (`editor.tab_size`). `Err` only when the text is not TOML at all.
+    pub fn from_toml_lenient(text: &str) -> Result<(Self, Vec<String>), toml::de::Error> {
+        if let Ok(c) = Self::from_toml(text) {
+            return Ok((c, Vec::new()));
+        }
+        let table: toml::Table = text.parse()?;
+        let parses = |v: toml::Table| toml::Value::Table(v).try_into::<Self>().is_ok();
+        let mut good = toml::Table::new();
+        let mut reset = Vec::new();
+        for (key, value) in table {
+            let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
+            if parses(alone) {
+                good.insert(key, value);
+                continue;
+            }
+            // A section: keep its good settings, reset only the bad ones.
+            let toml::Value::Table(section) = value else {
+                reset.push(key);
+                continue;
+            };
+            let mut kept = toml::Table::new();
+            for (k, v) in section {
+                let one = toml::Table::from_iter([(
+                    key.clone(),
+                    toml::Value::Table(toml::Table::from_iter([(k.clone(), v.clone())])),
+                )]);
+                if parses(one) {
+                    kept.insert(k, v);
+                } else {
+                    reset.push(format!("{key}.{k}"));
+                }
+            }
+            good.insert(key, toml::Value::Table(kept));
+        }
+        // Settings that pass alone but not together: defaults for all.
+        let c = toml::Value::Table(good)
+            .try_into::<Self>()
+            .unwrap_or_default();
+        Ok((c, reset))
+    }
+
+    /// `load` with `from_toml_lenient`: the settings and those reset.
+    pub fn load_lenient(path: &Path) -> io::Result<(Self, Vec<String>)> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::from_toml_lenient(&text).map_err(io::Error::other),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Self::default(), Vec::new())),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Three-way merge for two windows sharing one settings file: starting
+    /// from `base` (the file as this window last read or wrote it), keep
+    /// every setting this window changed (`self`) and take every other one
+    /// from `theirs` (the file now), so neither window undoes the other.
+    pub fn merged(&self, base: &Self, theirs: &Self) -> Self {
+        let table =
+            |c: &Self| toml::Value::try_from(c).unwrap_or(toml::Value::Table(Default::default()));
+        let merged = merge_value(Some(&table(base)), &table(self), Some(&table(theirs)));
+        merged.try_into().unwrap_or_else(|_| self.clone())
+    }
+
+    /// Save atomically, creating the directory if needed: through a
+    /// temporary file of this process only, synced before it replaces the
+    /// settings, so a crash or a second window never leaves a cut-off file.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, self.to_toml())?;
-        std::fs::rename(tmp, path)
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("toml.{}.{n}.tmp", std::process::id()));
+        let written = (|| {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(self.to_toml().as_bytes())?;
+            f.sync_all()
+        })();
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        std::fs::rename(&tmp, path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
     }
 
     /// Move `path` to the front of the recent-projects list.
@@ -333,9 +414,84 @@ impl PluginsConfig {
     }
 }
 
+/// Per key: unchanged from `base` → `theirs`, else `mine`; tables merge key
+/// by key, so changes to different settings of one section both survive.
+fn merge_value(
+    base: Option<&toml::Value>,
+    mine: &toml::Value,
+    theirs: Option<&toml::Value>,
+) -> toml::Value {
+    use toml::Value;
+    if let (Value::Table(m), Some(Value::Table(t))) = (mine, theirs) {
+        let b = match base {
+            Some(Value::Table(b)) => Some(b),
+            _ => None,
+        };
+        let mut out = t.clone();
+        for (k, mv) in m {
+            let merged = merge_value(b.and_then(|b| b.get(k)), mv, t.get(k));
+            out.insert(k.clone(), merged);
+        }
+        return Value::Table(out);
+    }
+    match theirs {
+        Some(t) if base == Some(mine) => t.clone(),
+        _ => mine.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_bad_setting_resets_only_itself() {
+        let text =
+            "[appearance]\ntheme = \"Solar\"\nzoom_percent = \"big\"\n\n[editor]\ntab_size = 8\n";
+        assert!(Config::from_toml(text).is_err());
+        let (c, reset) = Config::from_toml_lenient(text).unwrap();
+        assert_eq!(c.appearance.theme, "Solar");
+        assert_eq!(c.appearance.zoom_percent, 100);
+        assert_eq!(c.editor.tab_size, 8);
+        assert_eq!(reset, vec!["appearance.zoom_percent".to_owned()]);
+        // Not TOML at all: still an error.
+        assert!(Config::from_toml_lenient("[[[").is_err());
+    }
+
+    #[test]
+    fn two_windows_keep_each_others_changes() {
+        let base = Config::default();
+        let mut mine = base.clone();
+        mine.appearance.theme = "Solar".into();
+        let mut theirs = base.clone();
+        theirs.editor.tab_size = 2;
+        theirs.appearance.zoom_percent = 125;
+        let m = mine.merged(&base, &theirs);
+        assert_eq!(m.appearance.theme, "Solar");
+        assert_eq!(m.appearance.zoom_percent, 125);
+        assert_eq!(m.editor.tab_size, 2);
+        // Nothing changed elsewhere: mine as it is.
+        assert_eq!(mine.merged(&base, &base), mine);
+    }
+
+    #[test]
+    fn save_leaves_no_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("daedalus-cfg-tmp-{}", std::process::id()));
+        let path = dir.join(CONFIG_FILE);
+        Config::default().save(&path).unwrap();
+        Config::default().save(&path).unwrap();
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            names,
+            vec![std::ffi::OsString::from(CONFIG_FILE)],
+            "{names:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn toml_round_trip() {

@@ -1,31 +1,66 @@
 //! Rename Symbol for files that are not open in a tab: apply a server's
-//! text edits to the file on disk.
+//! text edits to the files on disk, all of them or none.
 //!
 //! Only the user's Rename action gets here, with edits a language server
 //! returned for this project. A file that changed shape since the server
-//! read it (an edit past the end of a line) is left untouched.
+//! read it (an edit past the end of a line) stops the whole rename before
+//! anything is written: a half-renamed project does not build.
 
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use daedalus_core::lsp::{self, FileEdit};
 
 /// Larger files are not rewritten.
 const MAX_FILE: u64 = 16 << 20;
 
-pub fn apply(f: &FileEdit) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(&f.path).map_err(|e| e.to_string())?;
+/// Apply every file's edits as one change. First each file's new text is
+/// worked out (a missing, oversized or changed file → `Err`, nothing
+/// written); then each is written through a synced temporary file. If a
+/// write fails, the files already written get their old text back.
+/// Returns how many files changed.
+pub fn apply_all(files: &[FileEdit]) -> Result<usize, String> {
+    let mut planned: Vec<(&Path, String, String)> = Vec::with_capacity(files.len());
+    for f in files {
+        let text = read_for_edit(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;
+        let out = edit_text(&text, f).map_err(|e| format!("{}: {e}", f.path.display()))?;
+        if out != text {
+            planned.push((&f.path, text, out));
+        }
+    }
+    let mut written: Vec<(&Path, &str)> = Vec::with_capacity(planned.len());
+    for (path, old, new) in &planned {
+        if let Err(e) = write_replacing(path, new) {
+            let lost: Vec<PathBuf> = written
+                .iter()
+                .rev()
+                .filter(|(p, old)| write_replacing(p, old).is_err())
+                .map(|(p, _)| p.to_path_buf())
+                .collect();
+            let mut msg = format!("{}: {e}", path.display());
+            if !lost.is_empty() {
+                let names: Vec<String> = lost.iter().map(|p| p.display().to_string()).collect();
+                msg.push_str(&format!(
+                    "; could not put back the old text of {}",
+                    names.join(", ")
+                ));
+            }
+            return Err(msg);
+        }
+        written.push((path, old));
+    }
+    Ok(planned.len())
+}
+
+fn read_for_edit(path: &Path) -> Result<String, String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("not a regular file".into());
     }
     if meta.len() > MAX_FILE {
         return Err("file too large".into());
     }
-    let text = std::fs::read_to_string(&f.path).map_err(|e| e.to_string())?;
-    let out = edit_text(&text, f)?;
-    if out != text {
-        write_replacing(&f.path, &out).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
 /// `text` with the edits applied (byte offsets resolved per line).
@@ -73,7 +108,17 @@ fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = dir.join(format!(".{name}.daedalus-rename"));
-    std::fs::write(&tmp, text)?;
+    let written = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        // On disk before the rename makes it the file: a crash leaves the
+        // old text or the new, never an empty file.
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     if let Ok(meta) = std::fs::metadata(path) {
         let _ = std::fs::set_permissions(&tmp, meta.permissions());
     }
@@ -123,20 +168,65 @@ mod tests {
         assert!(edit_text(text, &bad).is_err());
     }
 
+    fn file_edit(p: &Path, line: usize, col: usize, end: usize) -> FileEdit {
+        let mut e = edit(line, col, end, "dig");
+        e.0.path = p.to_path_buf();
+        FileEdit {
+            path: p.to_path_buf(),
+            edits: vec![e],
+        }
+    }
+
     #[test]
-    fn apply_rewrites_the_file() {
+    fn apply_all_rewrites_every_file() {
         let dir = std::env::temp_dir().join(format!("daedalus-edits-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("m.rs");
-        std::fs::write(&p, "carve();\n").unwrap();
-        let mut e = edit(0, 0, 5, "dig");
-        e.0.path = p.clone();
-        apply(&FileEdit {
-            path: p.clone(),
-            edits: vec![e],
-        })
-        .unwrap();
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), "dig();\n");
+        let (a, b) = (dir.join("a.rs"), dir.join("b.rs"));
+        std::fs::write(&a, "carve();\n").unwrap();
+        std::fs::write(&b, "fn carve() {}\n").unwrap();
+        let n = apply_all(&[file_edit(&a, 0, 0, 5), file_edit(&b, 0, 3, 8)]).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "dig();\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "fn dig() {}\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn apply_all_writes_nothing_when_one_file_changed() {
+        let dir = std::env::temp_dir().join(format!("daedalus-edits-stale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.rs"), dir.join("b.rs"));
+        std::fs::write(&a, "carve();\n").unwrap();
+        // b.rs is shorter than the server thought: its edit is stale.
+        std::fs::write(&b, "x\n").unwrap();
+        let err = apply_all(&[file_edit(&a, 0, 0, 5), file_edit(&b, 0, 3, 8)]).unwrap_err();
+        assert!(err.contains("b.rs"), "{err}");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "carve();\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "x\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_all_puts_back_written_files_when_a_write_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("daedalus-edits-ro-{}", std::process::id()));
+        let ro = dir.join("ro");
+        std::fs::create_dir_all(&ro).unwrap();
+        let (a, b) = (dir.join("a.rs"), ro.join("b.rs"));
+        std::fs::write(&a, "carve();\n").unwrap();
+        std::fs::write(&b, "fn carve() {}\n").unwrap();
+        // b.rs can be read but its folder takes no new file: the write fails.
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = apply_all(&[file_edit(&a, 0, 0, 5), file_edit(&b, 0, 3, 8)]);
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Root ignores folder permissions; the check means nothing there.
+        if result.is_ok() {
+            let _ = std::fs::remove_dir_all(dir);
+            return;
+        }
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "carve();\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "fn carve() {}\n");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
