@@ -1,9 +1,11 @@
 //! Icons. Most come from the Daedalus icon pack (`assets/icons`): the
-//! `ui/` set is 24×24 stroke art in `currentColor`, rasterized white and
-//! tinted at paint time; the `languages/` set is full-colour file-type
-//! badges, and `expui/` adds full-colour light/dark pairs (code symbols,
-//! more language badges). A few shapes the pack lacks (logo, chevrons, window controls)
-//! are drawn with the painter. Rasterized textures are cached per size.
+//! `ui/` set is single-colour art in `currentColor`, rasterized white and
+//! tinted at paint time; `pack/` holds the full-colour light/dark pairs
+//! (every `lang-*` badge, code symbols, live view; table in `icons_pack.rs`,
+//! made by `scripts/import-icon-pack.py`), and `languages/` keeps the older
+//! badges the pack lacks (Gradle). A few shapes the pack lacks (logo,
+//! chevrons, window controls) are drawn with the painter. Rasterized
+//! textures are cached per size.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -21,6 +23,8 @@ pub enum Icon {
     More,
     Maximize,
     Minimize,
+    // ---- full-colour pack pair (light/dark), ignores the tint
+    LiveView,
     // ---- icon pack, ui/
     Plus,
     AiAssistant,
@@ -32,6 +36,7 @@ pub enum Icon {
     Close,
     CodeReview,
     Commit,
+    Copy,
     Config,
     Database,
     Bug,
@@ -88,7 +93,8 @@ impl Icon {
             | Icon::ChevronDown
             | Icon::More
             | Icon::Maximize
-            | Icon::Minimize => return None,
+            | Icon::Minimize
+            | Icon::LiveView => return None,
             Icon::Plus => svg!("ui/add.svg"),
             Icon::AiAssistant => svg!("ui/ai-assistant.svg"),
             Icon::Archive => svg!("ui/archive.svg"),
@@ -99,6 +105,7 @@ impl Icon {
             Icon::Close => svg!("ui/close.svg"),
             Icon::CodeReview => svg!("ui/code-review.svg"),
             Icon::Commit => svg!("ui/commit.svg"),
+            Icon::Copy => svg!("ui/copy.svg"),
             Icon::Config => svg!("ui/config.svg"),
             Icon::Database => svg!("ui/database.svg"),
             Icon::Bug => svg!("ui/debug.svg"),
@@ -174,33 +181,11 @@ fn lang_svg(name: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// Full-colour ExpUI icons as (light, dark) pairs: code symbols and the
-/// language badges the Daedalus pack lacks. Chosen by the theme at paint time.
-macro_rules! pair {
-    ($n:literal) => {
-        (
-            include_bytes!(concat!("../assets/icons/expui/", $n, ".svg")).as_slice(),
-            include_bytes!(concat!("../assets/icons/expui/", $n, "_dark.svg")).as_slice(),
-        )
-    };
-}
-
+/// Full-colour pack icons as (light, dark) pairs, by pack name (`class`,
+/// `lang-rust`, `live-view`). A bare language name (`"rust"`, as plugin
+/// badges use) also finds its `lang-` badge. Chosen by the theme at paint time.
 fn themed_svg(name: &str) -> Option<(&'static [u8], &'static [u8])> {
-    Some(match name {
-        "class" => pair!("class"),
-        "method" => pair!("method"),
-        "field" => pair!("field"),
-        "enum" => pair!("enum"),
-        "interface" => pair!("interface"),
-        "variable" => pair!("variable"),
-        "lua" => pair!("lang-lua"),
-        "yaml" => pair!("lang-yaml"),
-        "xml" => pair!("lang-xml"),
-        "zig" => pair!("lang-zig"),
-        "julia" => pair!("lang-julia"),
-        "r" => pair!("lang-r"),
-        _ => return None,
-    })
+    crate::icons_pack::pair(name).or_else(|| crate::icons_pack::pair(&["lang-", name].concat()))
 }
 
 /// A code symbol (Structure window, outline, completion).
@@ -255,45 +240,168 @@ pub enum FileIcon {
     Lang(&'static str),
 }
 
-/// The language badge for a file name, by extension (or whole name).
+/// The language badge for a file name, by whole name or extension: a pack
+/// name (`lang-rust`), or `gradle` for the older badge set.
 pub fn language_of(file_name: &str) -> Option<&'static str> {
     let lower = file_name.to_ascii_lowercase();
-    if lower.ends_with(".gradle") || lower.ends_with(".gradle.kts") {
+    if lower.ends_with(".gradle.kts") {
+        return Some("lang-gradle-kts");
+    }
+    if lower.ends_with(".gradle") {
         return Some("gradle");
+    }
+    if let Some(name) = by_whole_name(&lower) {
+        return Some(name);
     }
     let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
     Some(match ext {
-        "rs" => "rust",
-        "py" | "pyi" => "python",
-        "java" => "java",
-        "kt" | "kts" => "kotlin",
-        "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        "ts" | "mts" | "cts" | "tsx" => "typescript",
-        "go" => "go",
-        "c" | "h" => "c",
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
-        "cs" => "csharp",
-        "css" | "scss" | "sass" | "less" => "css",
-        "dart" => "dart",
-        "ex" | "exs" => "elixir",
-        "hs" | "lhs" => "haskell",
-        "html" | "htm" => "html",
-        "json" | "jsonc" => "json",
-        "md" | "markdown" => "markdown",
-        "php" => "php",
-        "rb" => "ruby",
-        "scala" | "sc" => "scala",
-        "sh" | "bash" | "zsh" | "fish" => "shell",
-        "sql" => "sql",
-        "svelte" => "svelte",
-        "swift" => "swift",
-        "vue" => "vue",
-        "lua" | "luau" => "lua",
-        "yaml" | "yml" => "yaml",
-        "xml" | "xsd" | "xsl" | "xslt" | "fxml" | "xaml" | "plist" => "xml",
-        "zig" | "zon" => "zig",
-        "jl" => "julia",
-        "r" | "rmd" => "r",
+        "rs" => "lang-rust",
+        "py" | "pyi" | "pyw" => "lang-python",
+        "ipynb" => "lang-jupyter",
+        "java" => "lang-java",
+        "kt" | "kts" => "lang-kotlin",
+        "js" | "mjs" | "cjs" => "lang-javascript",
+        "jsx" => "lang-jsx",
+        "ts" | "mts" | "cts" => "lang-typescript",
+        "tsx" => "lang-tsx",
+        "go" => "lang-go",
+        "c" | "h" => "lang-c",
+        "cpp" | "cc" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "ipp" | "inl" => "lang-cpp",
+        "cs" | "csx" | "sln" | "slnx" => "lang-csharp",
+        "fs" | "fsi" | "fsx" => "lang-fsharp",
+        "vb" | "vbs" => "lang-vb",
+        "csproj" | "fsproj" | "vbproj" | "props" | "targets" | "nuspec" | "resx" | "xml"
+        | "xsd" | "xsl" | "xslt" | "fxml" | "xaml" | "axaml" | "plist" | "config" => "lang-xml",
+        "css" | "less" => "lang-css",
+        "scss" | "sass" => "lang-sass",
+        "styl" => "lang-stylus",
+        "dart" => "lang-dart",
+        "ex" | "exs" | "heex" => "lang-elixir",
+        "erl" | "hrl" => "lang-erlang",
+        "hs" | "lhs" => "lang-haskell",
+        "html" | "htm" | "xhtml" => "lang-html",
+        "json" => "lang-json",
+        "jsonc" | "json5" => "lang-jsonc",
+        "md" | "markdown" => "lang-markdown",
+        "mdx" => "lang-mdx",
+        "php" | "phtml" => "lang-php",
+        "rb" | "rake" | "gemspec" | "erb" => "lang-ruby",
+        "scala" | "sc" => "lang-scala",
+        "sh" | "fish" => "lang-shell",
+        "bash" => "lang-bash",
+        "zsh" => "lang-zsh",
+        "ps1" | "psm1" | "psd1" => "lang-powershell",
+        "nu" => "lang-nushell",
+        "sql" => "lang-sql",
+        "svelte" => "lang-svelte",
+        "swift" => "lang-swift",
+        "vue" => "lang-vue",
+        "astro" => "lang-astro",
+        "lua" | "luau" => "lang-lua",
+        "moon" => "lang-moonscript",
+        "yaml" | "yml" => "lang-yaml",
+        "toml" => "lang-toml",
+        "zig" | "zon" => "lang-zig",
+        "jl" => "lang-julia",
+        "r" | "rmd" => "lang-r",
+        "graphql" | "gql" => "lang-graphql",
+        "tf" | "tfvars" => "lang-terraform",
+        "hcl" => "lang-hcl",
+        "nix" => "lang-nix",
+        "proto" => "lang-proto",
+        "prisma" => "lang-prisma",
+        "sol" => "lang-solidity",
+        "wasm" | "wat" => "lang-wasm",
+        "wgsl" => "lang-wgsl",
+        "glsl" | "vert" | "frag" | "geom" | "comp" => "lang-glsl",
+        "mmd" | "mermaid" => "lang-mermaid",
+        "tex" | "sty" | "cls" => "lang-latex",
+        "typ" => "lang-typst",
+        "m" | "mm" => "lang-objectivec",
+        "ml" | "mli" => "lang-ocaml",
+        "re" | "rei" => "lang-reason",
+        "res" | "resi" => "lang-rescript",
+        "clj" | "cljs" | "cljc" | "edn" => "lang-clojure",
+        "lisp" | "cl" | "el" => "lang-lisp",
+        "scm" | "ss" => "lang-scheme",
+        "rkt" => "lang-racket",
+        "pl" | "pm" => "lang-perl",
+        "raku" | "rakumod" => "lang-raku",
+        "nim" => "lang-nim",
+        "cr" => "lang-crystal",
+        "d" => "lang-d",
+        "v" => "lang-verilog",
+        "sv" | "svh" => "lang-systemverilog",
+        "vhd" | "vhdl" => "lang-vhdl",
+        "pas" | "pp" => "lang-pascal",
+        "dpr" | "dfm" => "lang-delphi",
+        "ada" | "adb" | "ads" => "lang-ada",
+        "f" | "f90" | "f95" | "f03" | "f08" => "lang-fortran",
+        "cob" | "cbl" => "lang-cobol",
+        "asm" | "s" | "nasm" => "lang-assembly",
+        "cu" | "cuh" => "lang-cuda",
+        "gd" => "lang-gdscript",
+        "groovy" | "gvy" => "lang-groovy",
+        "hx" => "lang-haxe",
+        "idr" => "lang-idris",
+        "lean" => "lang-lean",
+        "mojo" => "lang-mojo",
+        "odin" => "lang-odin",
+        "purs" => "lang-purescript",
+        "roc" => "lang-roc",
+        "tcl" => "lang-tcl",
+        "vala" => "lang-vala",
+        "awk" => "lang-awk",
+        "bzl" | "bazel" => "lang-bazel",
+        "bf" => "lang-brainfuck",
+        "carbon" => "lang-carbon",
+        "chpl" => "lang-chapel",
+        "abap" => "lang-abap",
+        "bas" => "lang-basic",
+        "jq" => "lang-jq",
+        "qml" => "lang-qml",
+        "sml" => "lang-standardml",
+        "wren" => "lang-wren",
+        "gleam" => "lang-gleam",
+        "cmake" => "lang-cmake",
+        "mk" => "lang-makefile",
+        "webmanifest" => "lang-webmanifest",
+        "elm" => "lang-elm",
+        "coffee" => "lang-coffeescript",
+        "dockerfile" => "lang-docker",
+        "env" => "lang-env",
+        _ => return None,
+    })
+}
+
+/// Badges picked by a well-known file name rather than its extension.
+fn by_whole_name(lower: &str) -> Option<&'static str> {
+    let stem = lower.split('.').next().unwrap_or("");
+    Some(match lower {
+        "dockerfile" | "containerfile" => "lang-docker",
+        "makefile" | "gnumakefile" => "lang-makefile",
+        "cmakelists.txt" => "lang-cmake",
+        ".editorconfig" => "lang-editorconfig",
+        ".gitignore" | ".gitattributes" | ".gitmodules" | ".dockerignore" | ".npmignore"
+        | ".ignore" => "lang-gitignore",
+        "pnpm-lock.yaml" | "pnpm-workspace.yaml" => "lang-pnpm",
+        "bun.lockb" | "bun.lock" | "bunfig.toml" => "lang-bun",
+        "deno.json" | "deno.jsonc" => "lang-deno",
+        "build.bazel" | "workspace.bazel" | "module.bazel" => "lang-bazel",
+        "manifest.json" | "site.webmanifest" => "lang-webmanifest",
+        "openapi.yaml" | "openapi.yml" | "openapi.json" | "swagger.json" => "lang-openapi",
+        _ if lower == ".env" || lower.starts_with(".env.") => "lang-env",
+        _ if lower.starts_with(".prettierrc") || stem == "prettier" => "lang-prettier",
+        _ if lower.starts_with(".eslintrc") || stem == "eslint" => "lang-eslint",
+        _ if lower.starts_with("dockerfile.") || lower.ends_with(".dockerfile") => "lang-docker",
+        "tailwind.config.js"
+        | "tailwind.config.ts"
+        | "tailwind.config.cjs"
+        | "tailwind.config.mjs" => "lang-tailwind",
+        "vite.config.js" | "vite.config.ts" | "vite.config.mjs" | "vite.config.mts" => "lang-vite",
+        "next.config.js" | "next.config.ts" | "next.config.mjs" => "lang-nextjs",
+        "nuxt.config.js" | "nuxt.config.ts" => "lang-nuxt",
+        "angular.json" => "lang-angular",
         _ => return None,
     })
 }
@@ -343,19 +451,28 @@ pub fn paint_file(painter: &Painter, rect: Rect, icon: FileIcon, tint: Color32) 
     match icon {
         FileIcon::Ui(i) => paint(painter, rect, i, tint),
         FileIcon::Lang(name) => {
-            if let Some(bytes) = lang_svg(name) {
+            if !paint_themed(painter, rect, name)
+                && let Some(bytes) = lang_svg(name)
+            {
                 paint_svg(painter, rect, name, bytes, Color32::WHITE);
-            } else {
-                paint_themed(painter, rect, name);
             }
         }
     }
+}
+
+/// Paint a full-colour brand glyph (shared-plugin tiles) centred in `rect`.
+pub fn paint_glyph(painter: &Painter, rect: Rect, svg: &'static [u8]) {
+    paint_svg(painter, rect, "glyph", svg, Color32::WHITE);
 }
 
 /// Paint `icon` centred in `rect` (drawn at the rect's smaller side).
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     if let Some(bytes) = icon.svg() {
         paint_svg(painter, rect, icon, bytes, color);
+        return;
+    }
+    if icon == Icon::LiveView {
+        paint_themed(painter, rect, "live-view");
         return;
     }
     let size = rect.width().min(rect.height());
@@ -555,6 +672,7 @@ mod tests {
             Icon::Close,
             Icon::CodeReview,
             Icon::Commit,
+            Icon::Copy,
             Icon::Config,
             Icon::Database,
             Icon::Bug,
@@ -641,28 +759,33 @@ mod tests {
     /// `language_of` can return has artwork.
     #[test]
     fn themed_icons_render() {
-        for name in [
-            "class",
-            "method",
-            "field",
-            "enum",
-            "interface",
-            "variable",
-            "lua",
-            "yaml",
-            "xml",
-            "zig",
-            "julia",
-            "r",
-        ] {
+        // Every pack pair renders in both variants.
+        for &name in crate::icons_pack::NAMES {
             let (light, dark) = themed_svg(name).unwrap();
             for bytes in [light, dark] {
                 let img = rasterize(bytes, 16).unwrap();
                 assert!(img.pixels.iter().any(|p| p.a() > 0), "{name} is blank");
             }
         }
+        // Old plugin badges ("rust") still find their pack badge.
+        assert!(themed_svg("rust").is_some());
         for file in [
-            "a.lua", "a.yml", "a.xsd", "a.zig", "a.jl", "a.r", "a.rs", "a.vue",
+            "a.lua",
+            "a.yml",
+            "a.xsd",
+            "a.zig",
+            "a.jl",
+            "a.r",
+            "a.rs",
+            "a.vue",
+            "a.csproj",
+            "App.sln",
+            ".editorconfig",
+            "Dockerfile",
+            ".env.local",
+            "vite.config.ts",
+            "build.gradle",
+            "notes.ipynb",
         ] {
             let lang = language_of(file).unwrap();
             assert!(
@@ -672,18 +795,45 @@ mod tests {
         }
     }
 
+    /// Plugin glyphs render in their own colours (no white `currentColor`).
+    #[test]
+    fn plugin_glyphs_render() {
+        for id in ["dotnet", "docker", "makefile", "make", "haskell"] {
+            let Some(svg) = crate::plugin_glyphs::glyph(id) else {
+                assert_eq!(id, "makefile", "{id} has no glyph");
+                continue;
+            };
+            let img = rasterize(svg, 24).unwrap();
+            assert!(
+                img.pixels
+                    .iter()
+                    .any(|p| p.a() > 200 && (p.r() != p.g() || p.g() != p.b())),
+                "{id} glyph has no colour"
+            );
+        }
+    }
+
     #[test]
     fn file_icons_by_name() {
-        assert_eq!(for_file("main.rs"), FileIcon::Lang("rust"));
-        assert_eq!(for_file("build.gradle.kts"), FileIcon::Lang("gradle"));
-        assert_eq!(for_file("App.kt"), FileIcon::Lang("kotlin"));
-        assert_eq!(for_file("Cargo.toml"), FileIcon::Ui(Icon::Toml));
+        assert_eq!(for_file("main.rs"), FileIcon::Lang("lang-rust"));
+        assert_eq!(
+            for_file("build.gradle.kts"),
+            FileIcon::Lang("lang-gradle-kts")
+        );
+        assert_eq!(for_file("App.kt"), FileIcon::Lang("lang-kotlin"));
+        assert_eq!(for_file("Program.cs"), FileIcon::Lang("lang-csharp"));
+        assert_eq!(for_file("ConsoleApp2.csproj"), FileIcon::Lang("lang-xml"));
+        assert_eq!(
+            for_file(".editorconfig"),
+            FileIcon::Lang("lang-editorconfig")
+        );
+        assert_eq!(for_file("Cargo.toml"), FileIcon::Lang("lang-toml"));
         assert_eq!(for_file("Cargo.lock"), FileIcon::Ui(Icon::Lock));
-        assert_eq!(for_file(".gitignore"), FileIcon::Ui(Icon::Ignored));
+        assert_eq!(for_file(".gitignore"), FileIcon::Lang("lang-gitignore"));
         assert_eq!(for_file("LICENSE"), FileIcon::Ui(Icon::File));
-        assert_eq!(for_file("init.lua"), FileIcon::Lang("lua"));
-        assert_eq!(for_file("compose.yaml"), FileIcon::Lang("yaml"));
-        assert_eq!(for_file("pom.xml"), FileIcon::Lang("xml"));
+        assert_eq!(for_file("init.lua"), FileIcon::Lang("lang-lua"));
+        assert_eq!(for_file("compose.yaml"), FileIcon::Lang("lang-yaml"));
+        assert_eq!(for_file("pom.xml"), FileIcon::Lang("lang-xml"));
         assert_eq!(for_file("setup.cfg"), FileIcon::Ui(Icon::Config));
         assert_eq!(
             for_node("src", NodeKind::Dir, false),

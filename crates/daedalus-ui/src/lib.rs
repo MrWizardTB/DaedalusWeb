@@ -4,6 +4,8 @@
 pub mod actions;
 pub mod editor_view;
 pub mod icons;
+mod icons_pack;
+mod plugin_glyphs;
 pub mod theme;
 pub mod widgets;
 pub mod windows;

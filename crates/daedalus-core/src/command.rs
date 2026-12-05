@@ -677,6 +677,20 @@ pub enum Command {
     TreeChangedOnDisk,
     /// Show a folder in the system file manager (effect for the app layer).
     OpenExternally(PathBuf),
+    /// Live View: serve the project's web root (`None`) or the folder of
+    /// this HTML file on 127.0.0.1 and open it in the browser; the page
+    /// reloads when a file changes.
+    LiveView(Option<PathBuf>),
+    /// Effect: start the live server for `root` (or reuse it) and open
+    /// `open` (or the root page) in the browser.
+    StartLive {
+        root: PathBuf,
+        open: Option<PathBuf>,
+    },
+    /// Effect: stop the live server.
+    StopLive,
+    /// The app reports the live server's URL (`None`: stopped).
+    LiveStatus(Option<String>),
     Bookmark(BookmarkAction),
     /// New scratch file in `scratch::SCRATCH_LANGS[i]` (Ctrl+Shift+N: the
     /// edition's first), opened and ready for F5.

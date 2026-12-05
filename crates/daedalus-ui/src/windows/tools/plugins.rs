@@ -203,6 +203,21 @@ fn badge(ui: &Ui, rect: Rect, def: &PluginDef) {
     // Shared plugins: a tile in the plugin's colour with its letters (the
     // same icon the HUB and the website draw).
     if let Probe::Shared(n) = def.probe
+        && let Some(svg) = daedalus_core::shared_plugins::get(n as usize)
+            .and_then(|p| crate::plugin_glyphs::glyph(&p.id))
+    {
+        // A brand glyph on a neutral tile, as the plugin marketplace shows it.
+        ui.painter().rect_filled(rect, 9.0, theme::bg_editor());
+        ui.painter().rect_stroke(
+            rect,
+            9.0,
+            Stroke::new(1.0, theme::border()),
+            egui::StrokeKind::Inside,
+        );
+        icons::paint_glyph(ui.painter(), rect.shrink(7.0), svg);
+        return;
+    }
+    if let Probe::Shared(n) = def.probe
         && let Some((mark, [r, g, b])) = daedalus_core::shared_plugins::icon(n as usize)
     {
         ui.painter()

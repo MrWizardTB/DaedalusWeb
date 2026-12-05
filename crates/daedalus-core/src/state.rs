@@ -670,6 +670,8 @@ pub struct AppState {
     pub find: crate::text_ops::FindState,
     /// The Website tool window's site.
     pub website: crate::website_state::WebsiteUi,
+    /// Live View: the running server's root URL.
+    pub live_url: Option<String>,
     /// The Diff window's content while it is open.
     pub diff: Option<crate::git_ui::DiffView>,
     pub structure_view: StructureView,
@@ -773,6 +775,31 @@ impl AppState {
         }
         self.editors.push(tab);
         self.active_editor = Some(self.editors.len() - 1);
+    }
+
+    /// Live View for `file` (an HTML page) or the project's web root.
+    /// Without a file: the active tab when it is an HTML page, else the project.
+    fn live_view(&mut self, file: Option<PathBuf>) -> Option<Command> {
+        let file = file.or_else(|| {
+            let path = self.active_tab()?.path.clone()?;
+            let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+            matches!(ext.as_str(), "html" | "htm" | "xhtml").then_some(path)
+        });
+        let project = self.project.root.clone();
+        let (root, open) = match (file, project) {
+            (Some(f), Some(p)) if f.starts_with(&p) => {
+                // The web root when the page is in it, so `/style.css` links work.
+                let web = crate::live_server::web_root(&p);
+                (if f.starts_with(&web) { web } else { p }, Some(f))
+            }
+            (Some(f), _) => (f.parent()?.to_path_buf(), Some(f)),
+            (None, Some(p)) => (crate::live_server::web_root(&p), None),
+            (None, None) => {
+                self.report("Open a project or an HTML file to use Live View", true);
+                return None;
+            }
+        };
+        Some(Command::StartLive { root, open })
     }
 
     pub fn report(&mut self, message: impl Into<String>, error: bool) {
@@ -1417,6 +1444,16 @@ impl AppState {
                     self.delete_path(&path);
                 }
             }
+            Command::LiveView(file) => return self.live_view(file),
+            Command::LiveStatus(url) => {
+                if let Some(u) = &url {
+                    self.report(
+                        format!("Live View at {u}: pages reload when files change"),
+                        false,
+                    );
+                }
+                self.live_url = url;
+            }
             Command::TreeChangedOnDisk => {
                 self.reload_tree();
                 self.refresh_vcs();
@@ -1799,6 +1836,8 @@ impl AppState {
             | Command::ProbeSdks
             | Command::InstallToolchain { .. }
             | Command::OpenExternally(_)
+            | Command::StartLive { .. }
+            | Command::StopLive
             | Command::VcsRefresh(_)
             | Command::DbLoad(_)
             | Command::GradleLoadTasks(_)

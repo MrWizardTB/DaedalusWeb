@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use daedalus_core::{
     AppState, Command, CommandBus, FileAction, WindowId,
-    state::{ConsoleKind, RunStatus},
+    state::{ConsoleKind, ConsoleLine, RunStatus},
 };
 use egui::{
     Align, Align2, Button, Frame, Layout, Margin, Panel, Rect, RichText, ScrollArea, Sense, Stroke,
@@ -192,7 +192,8 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     // out right to left, so on a narrow window it would draw over the menus
     // and the project pill: drop the pills that do not fit, project first.
     let gap = ui.spacing().item_spacing.x;
-    let icons_w = 3.0 * (28.0 + gap);
+    let live = actions::live_view_available();
+    let icons_w = if live { 4.0 } else { 3.0 } * (28.0 + gap);
     let run_w = widgets::pill_width(ui, &state.run.config_name, true, 120.0) + gap;
     let project_w = widgets::pill_width(ui, name, true, 0.0) + gap;
     let avail = ui.available_width();
@@ -216,6 +217,16 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         .clicked()
         {
             bus.push(Command::ShowWindow(WindowId::SearchEverywhere));
+        }
+        if live && widgets::icon_button(
+            ui,
+            Icon::LiveView,
+            theme::text(),
+            "Live View in Browser (Ctrl+Shift+L): this HTML page or the project, reloads on save",
+        )
+        .clicked()
+        {
+            bus.push(Command::LiveView(None));
         }
         if widgets::icon_button(ui, Icon::Bug, theme::accent(), "Debug (Shift+F9)").clicked() {
             bus.push(Command::Debug(daedalus_core::DebugAction::Start));
@@ -297,31 +308,50 @@ fn menu_entries(ui: &mut Ui, entries: &[MenuEntry], bus: &mut CommandBus) {
 // ---- tool strips --------------------------------------------------------------
 
 fn left_strip(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
+    let top = [
+        (Icon::Folder, WindowId::Project, "Project (Alt+1)"),
+        (Icon::Branch, WindowId::VersionControl, "Git (Alt+9)"),
+        (Icon::Structure, WindowId::Structure, "Structure (Alt+7)"),
+        (Icon::Bookmark, WindowId::Bookmarks, "Bookmarks (Alt+2)"),
+    ];
+    let bottom = [
+        (Icon::Problems, WindowId::Problems, "Problems (Alt+6)"),
+        (Icon::Terminal, WindowId::Terminal, "Terminal (Alt+F12)"),
+        (Icon::Play, WindowId::Run, "Run (Alt+4)"),
+    ];
+    // Both groups plus a gap between them; a shorter window would draw the
+    // bottom group over the top one, so it gets one scrolling column instead.
+    let needed = (top.len() + bottom.len()) as f32 * (STRIP_BUTTON + STRIP_GAP) + 16.0;
+    ui.spacing_mut().item_spacing.y = STRIP_GAP;
+    if ui.available_height() < needed {
+        egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    for (icon, w, tip) in top.into_iter().chain(bottom) {
+                        strip_button(ui, state, bus, icon, w, tip);
+                    }
+                });
+            });
+        return;
+    }
     ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let items = [
-            (Icon::Folder, WindowId::Project, "Project (Alt+1)"),
-            (Icon::Branch, WindowId::VersionControl, "Git (Alt+9)"),
-            (Icon::Structure, WindowId::Structure, "Structure (Alt+7)"),
-            (Icon::Bookmark, WindowId::Bookmarks, "Bookmarks (Alt+2)"),
-        ];
-        for (icon, w, tip) in items {
+        for (icon, w, tip) in top {
             strip_button(ui, state, bus, icon, w, tip);
         }
         ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-            let items = [
-                (Icon::Problems, WindowId::Problems, "Problems (Alt+6)"),
-                (Icon::Terminal, WindowId::Terminal, "Terminal (Alt+F12)"),
-                (Icon::Play, WindowId::Run, "Run (Alt+4)"),
-            ];
-            for (icon, w, tip) in items {
+            for (icon, w, tip) in bottom {
                 strip_button(ui, state, bus, icon, w, tip);
             }
         });
     });
 }
 
-/// Tool-strip button: accent icon, tinted fill and an edge marker when open.
+const STRIP_BUTTON: f32 = 26.0;
+const STRIP_GAP: f32 = 6.0;
+
+/// Tool-strip button: accent icon on a tinted fill when its window is open
+/// (the New UI look: no extra edge marker, which sat on the window border).
 fn strip_button(
     ui: &mut Ui,
     state: &AppState,
@@ -332,19 +362,8 @@ fn strip_button(
 ) {
     let open = state.is_window_open(w);
     let color = if open { theme::accent() } else { theme::icon() };
-    let resp = widgets::icon_toggle(ui, icon, color, open, tip, vec2(26.0, 26.0));
-    if open {
-        let r = resp.rect;
-        ui.painter().rect_filled(
-            Rect::from_min_max(
-                pos2(r.left() - 5.0, r.top() + 5.0),
-                pos2(r.left() - 3.0, r.bottom() - 5.0),
-            ),
-            1.0,
-            theme::accent(),
-        );
-    }
-    if resp.clicked() {
+    let size = vec2(STRIP_BUTTON, STRIP_BUTTON);
+    if widgets::icon_toggle(ui, icon, color, open, tip, size).clicked() {
         bus.push(Command::ToggleWindow(w));
     }
 }
@@ -634,6 +653,28 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
         ui.set_min_width(180.0);
         item(ui, "Files", "", FileAction::RevealInFiles, true);
         item(ui, "Terminal", "", FileAction::OpenInTerminal, true);
+        // Live Server: an HTML page (or a folder) served with reload on save.
+        let live_target = selected
+            .filter(|_| !root && crate::actions::live_view_available())
+            .filter(|n| {
+                n.kind == daedalus_core::project::NodeKind::Dir
+                    || n.path
+                        .as_ref()
+                        .and_then(|p| p.extension())
+                        .is_some_and(|e| {
+                            matches!(
+                                e.to_string_lossy().to_ascii_lowercase().as_str(),
+                                "html" | "htm" | "xhtml"
+                            )
+                        })
+            })
+            .and_then(|n| n.path.clone());
+        if let Some(path) = live_target
+            && ui.button("Browser (Live Server)").clicked()
+        {
+            pick = Some(Command::LiveView(Some(path)));
+            ui.close();
+        }
     });
     ui.separator();
     item(ui, "Reload from Disk", "", FileAction::Reload, true);
@@ -854,6 +895,20 @@ fn bottom_tool(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, active: Wind
             {
                 bus.push(Command::Run);
             }
+            if !state.run.console.is_empty()
+                && widgets::icon_toggle(
+                    ui,
+                    Icon::Copy,
+                    theme::text_secondary(),
+                    false,
+                    "Copy Output",
+                    vec2(22.0, 22.0),
+                )
+                .clicked()
+            {
+                ui.ctx()
+                    .copy_text(console_text(&state.run.console, |_| true));
+            }
             ui.add_space(8.0);
             run_status(ui, &state.run.status);
         }
@@ -971,14 +1026,48 @@ fn console_color(kind: ConsoleKind) -> egui::Color32 {
     }
 }
 
+/// The console lines matching `keep`, one per row.
+fn console_text(lines: &[ConsoleLine], keep: impl Fn(&ConsoleLine) -> bool) -> String {
+    let mut out = String::new();
+    for line in lines.iter().filter(|l| keep(l)) {
+        out.push_str(&line.text);
+        out.push('\n');
+    }
+    out
+}
+
+/// Selected console lines (`anchor..=end`, either order), kept in egui
+/// memory: selection is view state, not app state.
+#[derive(Clone, Copy, Default)]
+struct ConsoleSelection {
+    anchor: Option<usize>,
+    end: usize,
+}
+
+impl ConsoleSelection {
+    fn range(self) -> Option<std::ops::RangeInclusive<usize>> {
+        let a = self.anchor?;
+        Some(a.min(self.end)..=a.max(self.end))
+    }
+}
+
 /// The output lines; returns whether the area was clicked (focus the input).
-fn run_console_lines(ui: &mut Ui, lines: &[daedalus_core::state::ConsoleLine]) -> bool {
+/// Click selects a line, Shift+click extends, Ctrl+C copies the selection
+/// (or everything); right-click offers Copy / Copy All / Copy Errors.
+fn run_console_lines(ui: &mut Ui, lines: &[ConsoleLine]) -> bool {
     let font = theme::mono(theme::CONSOLE_FONT_SIZE);
     let area = ui.interact(
         ui.max_rect(),
         ui.scope_id().with("run_console_area"),
         Sense::click(),
     );
+    let sel_id = ui.scope_id().with("run_console_selection");
+    let mut sel: ConsoleSelection = ui.data(|d| d.get_temp(sel_id)).unwrap_or_default();
+    if sel.anchor.is_some_and(|a| a >= lines.len()) || sel.end >= lines.len() {
+        sel = ConsoleSelection::default();
+    }
+    let mut copy: Option<String> = None;
+    let mut line_clicked = false;
     Frame::new()
         .inner_margin(Margin::symmetric(14, 8))
         .show(ui, |ui| {
@@ -988,14 +1077,52 @@ fn run_console_lines(ui: &mut Ui, lines: &[daedalus_core::state::ConsoleLine]) -
                 .auto_shrink(false)
                 .stick_to_bottom(true)
                 .show_rows(ui, theme::CONSOLE_LINE_HEIGHT, lines.len(), |ui, range| {
-                    for line in &lines[range] {
+                    for (i, line) in lines[range.clone()].iter().enumerate() {
+                        let i = range.start + i;
                         let color = console_color(line.kind);
-                        let (rect, _) = ui.allocate_exact_size(
+                        let (rect, resp) = ui.allocate_exact_size(
                             vec2(ui.available_width(), theme::CONSOLE_LINE_HEIGHT),
-                            Sense::hover(),
+                            Sense::click(),
                         );
-                        let pos = pos2(rect.left(), rect.center().y);
+                        if resp.clicked() {
+                            line_clicked = true;
+                            if ui.input(|i| i.modifiers.shift) && sel.anchor.is_some() {
+                                sel.end = i;
+                            } else {
+                                sel = ConsoleSelection {
+                                    anchor: Some(i),
+                                    end: i,
+                                };
+                            }
+                        }
+                        if resp.secondary_clicked() && !sel.range().is_some_and(|r| r.contains(&i))
+                        {
+                            sel = ConsoleSelection {
+                                anchor: Some(i),
+                                end: i,
+                            };
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button("Copy").clicked() {
+                                let r = sel.range().unwrap_or(i..=i);
+                                copy = Some(console_text(&lines[r], |_| true));
+                                ui.close();
+                            }
+                            if ui.button("Copy All").clicked() {
+                                copy = Some(console_text(lines, |_| true));
+                                ui.close();
+                            }
+                            let errors = lines.iter().any(|l| l.kind == ConsoleKind::Error);
+                            if ui.add_enabled(errors, Button::new("Copy Errors")).clicked() {
+                                copy = Some(console_text(lines, |l| l.kind == ConsoleKind::Error));
+                                ui.close();
+                            }
+                        });
                         let p = ui.painter();
+                        if sel.range().is_some_and(|r| r.contains(&i)) {
+                            p.rect_filled(rect.expand2(vec2(14.0, 0.0)), 0.0, theme::selection());
+                        }
+                        let pos = pos2(rect.left(), rect.center().y);
                         match line.input_from.filter(|&i| line.text.is_char_boundary(i)) {
                             // Prompt in the line's colour, the echoed answer as input.
                             Some(i) => {
@@ -1016,7 +1143,23 @@ fn run_console_lines(ui: &mut Ui, lines: &[daedalus_core::state::ConsoleLine]) -
                     }
                 });
         });
-    area.clicked()
+    // Ctrl+C over the console (no text box focused): the selection, or all.
+    let hovered = ui.rect_contains_pointer(ui.max_rect());
+    if hovered
+        && ui.memory(|m| m.focused().is_none())
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::C))
+    {
+        let r = sel.range().unwrap_or(0..=lines.len().saturating_sub(1));
+        copy = Some(console_text(lines.get(r).unwrap_or_default(), |_| true));
+    }
+    if area.clicked() && !line_clicked {
+        sel = ConsoleSelection::default();
+    }
+    if let Some(text) = copy {
+        ui.ctx().copy_text(text);
+    }
+    ui.data_mut(|d| d.insert_temp(sel_id, sel));
+    area.clicked() || line_clicked
 }
 
 /// `›` input box: Enter sends a line, Ctrl+D ends input, ↑/↓ recall.
@@ -1179,12 +1322,49 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     } else {
                         ("✓", theme::text_secondary())
                     };
-                    status_text(
+                    let r = status_text(
                         ui,
                         format!("{mark} {}", state.status.activity),
                         small.clone(),
                         color,
-                    );
+                    )
+                    .interact(Sense::click());
+                    // The message is cut with "…": hover shows all of it,
+                    // a click (or the menu) copies it.
+                    let r = r.on_hover_text(format!("{}\n\nClick to copy", state.status.activity));
+                    if r.clicked() {
+                        ui.ctx().copy_text(state.status.activity.clone());
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("Copy Message").clicked() {
+                            ui.ctx().copy_text(state.status.activity.clone());
+                            ui.close();
+                        }
+                    });
+                }
+                if let Some(url) = &state.live_url {
+                    let r = status_text(ui, "● Live", small.clone(), theme::success())
+                        .interact(Sense::click())
+                        .on_hover_text(format!(
+                            "Live View at {url}\nClick to open, right-click for more"
+                        ));
+                    if r.clicked() {
+                        bus.push(Command::OpenExternally(url.into()));
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("Open in Browser").clicked() {
+                            bus.push(Command::OpenExternally(url.into()));
+                            ui.close();
+                        }
+                        if ui.button("Copy URL").clicked() {
+                            ui.ctx().copy_text(url.clone());
+                            ui.close();
+                        }
+                        if ui.button("Stop Live View").clicked() {
+                            bus.push(Command::StopLive);
+                            ui.close();
+                        }
+                    });
                 }
                 if !state.lsp_status.is_empty() {
                     let r = status_text(ui, &state.lsp_status, small.clone(), theme::text_dim());

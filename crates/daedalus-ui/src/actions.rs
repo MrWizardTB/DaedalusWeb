@@ -152,6 +152,11 @@ pub fn menu_bar() -> Vec<(&'static str, Vec<MenuEntry>)> {
         .collect()
 }
 
+/// Live View is offered in editions that edit HTML (Web, PHP).
+pub fn live_view_available() -> bool {
+    daedalus_core::edition::allows(daedalus_core::Language::Html)
+}
+
 /// Drop `ShowWindow` entries for absent tool windows, then tidy separators.
 fn for_edition(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
     let mut out: Vec<MenuEntry> = Vec::new();
@@ -160,6 +165,10 @@ fn for_edition(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
             MenuEntry::Action(a)
                 if matches!(a.command, Command::ShowWindow(w)
                     if !w.in_edition()) => {}
+            // Live View only where the edition edits HTML (Web, PHP).
+            MenuEntry::Action(a)
+                if matches!(a.command, Command::LiveView(_) | Command::StopLive)
+                    && !live_view_available() => {}
             MenuEntry::Submenu(name, v) => out.push(MenuEntry::Submenu(name, for_edition(v))),
             MenuEntry::Separator
                 if out.is_empty() || matches!(out.last(), Some(MenuEntry::Separator)) => {}
@@ -437,6 +446,12 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                     ks(or(CTRL, SHIFT), Key::F10),
                 ),
                 act("Test Project", Command::TestProject, None),
+                act(
+                    "Live View in Browser",
+                    Command::LiveView(None),
+                    ks(or(CTRL, SHIFT), Key::L),
+                ),
+                act("Stop Live View", Command::StopLive, None),
                 act(
                     "Debug",
                     Command::Debug(DebugAction::Start),

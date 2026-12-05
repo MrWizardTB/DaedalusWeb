@@ -45,6 +45,8 @@ pub struct DaedalusApp {
     was_focused: bool,
     index_job: Option<IndexJob>,
     processes: Processes,
+    /// Live View server, while one runs (dropping it stops it).
+    live: Option<daedalus_core::live_server::LiveServer>,
     /// Running language servers, one per server family.
     lsp: std::collections::BTreeMap<Language, LanguageServer>,
     /// Commands sent back by one-off background jobs (project creation,
@@ -139,6 +141,7 @@ impl DaedalusApp {
             was_focused: true,
             index_job: None,
             processes: Processes::default(),
+            live: None,
             lsp: Default::default(),
             jobs_tx,
             jobs_rx,
@@ -1079,6 +1082,37 @@ impl DaedalusApp {
                         output: e,
                     });
                 }
+            }
+            Command::StartLive { root, open } => {
+                let same = self
+                    .live
+                    .as_ref()
+                    .is_some_and(|l| root.canonicalize().is_ok_and(|r| r == l.root()));
+                if !same {
+                    self.live = None;
+                    match daedalus_core::live_server::LiveServer::start(&root) {
+                        Ok(server) => self.live = Some(server),
+                        Err(e) => {
+                            self.state
+                                .report(format!("Cannot start Live View: {e}"), true);
+                            return;
+                        }
+                    }
+                }
+                let Some(server) = &self.live else { return };
+                let base = server.url_for(None).unwrap_or_default();
+                let Some(url) = server.url_for(open.as_deref()) else {
+                    self.state
+                        .report("That file is outside the Live View folder", true);
+                    return;
+                };
+                self.bus.push(Command::LiveStatus(Some(base)));
+                self.bus.push(Command::OpenExternally(PathBuf::from(url)));
+            }
+            Command::StopLive => {
+                self.live = None;
+                self.bus.push(Command::LiveStatus(None));
+                self.state.report("Live View stopped", false);
             }
             Command::OpenExternally(path) => {
                 let opener = if cfg!(target_os = "macos") {

@@ -8,6 +8,7 @@ pub mod config;
 pub mod dap;
 pub mod database;
 pub mod dev_tools;
+pub mod live_server;
 pub mod ls_server;
 pub mod lsp;
 pub mod mysql;
