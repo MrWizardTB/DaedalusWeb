@@ -33,6 +33,7 @@ fn bar_frame() -> Frame {
 }
 
 pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
+    actions::sync_live_view(state);
     Panel::top("title_bar")
         .exact_size(TITLE_H)
         .frame(bar_frame().inner_margin(Margin {
@@ -280,6 +281,10 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn menu_entries(ui: &mut Ui, entries: &[MenuEntry], bus: &mut CommandBus) {
     for entry in entries {
         match entry {
+            // Live View hides with its plugin (the menus are built once).
+            MenuEntry::Action(a)
+                if matches!(a.command, Command::LiveView(_) | Command::StopLive)
+                    && !actions::live_view_available() => {}
             MenuEntry::Action(a) => {
                 let mut b = Button::new(a.label);
                 if let Some(s) = &a.shortcut {
@@ -1068,6 +1073,9 @@ fn run_console_lines(ui: &mut Ui, lines: &[ConsoleLine]) -> bool {
     }
     let mut copy: Option<String> = None;
     let mut line_clicked = false;
+    // Rows as wide as their text (monospace), so the horizontal scroll reaches
+    // the end of a long line (a PATH in an error) instead of cutting it off.
+    let char_w = ui.fonts_mut(|f| f.glyph_width(&font, 'M'));
     Frame::new()
         .inner_margin(Margin::symmetric(14, 8))
         .show(ui, |ui| {
@@ -1080,8 +1088,9 @@ fn run_console_lines(ui: &mut Ui, lines: &[ConsoleLine]) -> bool {
                     for (i, line) in lines[range.clone()].iter().enumerate() {
                         let i = range.start + i;
                         let color = console_color(line.kind);
+                        let text_w = line.text.chars().count() as f32 * char_w + 8.0;
                         let (rect, resp) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), theme::CONSOLE_LINE_HEIGHT),
+                            vec2(ui.available_width().max(text_w), theme::CONSOLE_LINE_HEIGHT),
                             Sense::click(),
                         );
                         if resp.clicked() {

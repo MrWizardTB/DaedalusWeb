@@ -267,11 +267,12 @@ pub fn language_of(file_name: &str) -> Option<&'static str> {
         "go" => "lang-go",
         "c" | "h" => "lang-c",
         "cpp" | "cc" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "ipp" | "inl" => "lang-cpp",
-        "cs" | "csx" | "sln" | "slnx" => "lang-csharp",
-        "fs" | "fsi" | "fsx" => "lang-fsharp",
-        "vb" | "vbs" => "lang-vb",
-        "csproj" | "fsproj" | "vbproj" | "props" | "targets" | "nuspec" | "resx" | "xml"
-        | "xsd" | "xsl" | "xslt" | "fxml" | "xaml" | "axaml" | "plist" | "config" => "lang-xml",
+        // Project files take their language's badge, like Rider's tree.
+        "cs" | "csx" | "sln" | "slnx" | "csproj" => "lang-csharp",
+        "fs" | "fsi" | "fsx" | "fsproj" => "lang-fsharp",
+        "vb" | "vbs" | "vbproj" => "lang-vb",
+        "props" | "targets" | "nuspec" | "resx" | "xml" | "xsd" | "xsl" | "xslt" | "fxml"
+        | "xaml" | "axaml" | "plist" | "config" => "lang-xml",
         "css" | "less" => "lang-css",
         "scss" | "sass" => "lang-sass",
         "styl" => "lang-stylus",
@@ -822,7 +823,10 @@ mod tests {
         );
         assert_eq!(for_file("App.kt"), FileIcon::Lang("lang-kotlin"));
         assert_eq!(for_file("Program.cs"), FileIcon::Lang("lang-csharp"));
-        assert_eq!(for_file("ConsoleApp2.csproj"), FileIcon::Lang("lang-xml"));
+        assert_eq!(
+            for_file("ConsoleApp2.csproj"),
+            FileIcon::Lang("lang-csharp")
+        );
         assert_eq!(
             for_file(".editorconfig"),
             FileIcon::Lang("lang-editorconfig")

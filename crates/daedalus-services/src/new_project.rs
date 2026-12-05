@@ -47,7 +47,7 @@ impl Template {
 
     pub fn starter(self) -> Option<&'static crate::starters::Starter> {
         match self {
-            Self::Starter(i) => crate::starters::STARTERS.get(i as usize),
+            Self::Starter(i) => crate::starters::STARTERS.get(i as usize).copied(),
             _ => None,
         }
     }
@@ -1584,21 +1584,26 @@ mod tests {
         assert_eq!(w.visible_templates().len(), 2, "Zig Program and Empty");
         assert_eq!(w.visible_templates()[0].title(), "Zig Program");
         w.language = Some("Kotlin");
+        let starter = |title: &str| {
+            Template::Starter(
+                crate::starters::STARTERS
+                    .iter()
+                    .position(|st| st.title == title)
+                    .unwrap() as u8,
+            )
+        };
         assert_eq!(
             w.visible_templates(),
             [
                 Template::KotlinConsole,
-                Template::Starter(
-                    crate::starters::STARTERS
-                        .iter()
-                        .position(|st| st.title == "Ktor Server")
-                        .unwrap() as u8
-                ),
+                starter("Ktor Server"),
+                starter("Kotlin Spring Boot"),
+                starter("Kotlin Library"),
                 Template::Empty
             ]
         );
         w.language = None;
-        w.filter = "cargo".into();
+        w.filter = "rust cli".into();
         assert_eq!(w.visible_templates(), [Template::RustCli]);
         w.select_template(Template::RustCli);
         assert_eq!(w.spec.name, "untitled", "default name follows the template");

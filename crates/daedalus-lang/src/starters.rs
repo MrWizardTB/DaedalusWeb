@@ -125,7 +125,39 @@ const REACT_INDEX: &str = r##"<!doctype html>
 "##;
 
 /// Every starter, in the order the wizard shows them.
-pub static STARTERS: &[Starter] = &[
+mod dotnet;
+mod go;
+mod jvm;
+mod mobile;
+mod ops;
+mod php;
+mod python;
+mod rust;
+mod scripting;
+mod web;
+
+/// Every starter, in display order: the original set, then each edition's
+/// own (see the `starters/` modules).
+pub static STARTERS: std::sync::LazyLock<Vec<&'static Starter>> = std::sync::LazyLock::new(|| {
+    [
+        BASE,
+        dotnet::STARTERS,
+        jvm::STARTERS,
+        web::STARTERS,
+        rust::STARTERS,
+        python::STARTERS,
+        scripting::STARTERS,
+        go::STARTERS,
+        mobile::STARTERS,
+        ops::STARTERS,
+        php::STARTERS,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+});
+
+static BASE: &[Starter] = &[
     Starter {
         title: "Static Website",
         subtitle: "HTML · CSS · JavaScript",
@@ -2652,7 +2684,7 @@ mod tests {
         titles.sort_unstable();
         titles.dedup();
         assert_eq!(titles.len(), STARTERS.len(), "duplicate title");
-        for s in STARTERS {
+        for s in STARTERS.iter() {
             assert!(
                 crate::Language::every().any(|l| l.display_name() == s.language),
                 "{}: no language {}",

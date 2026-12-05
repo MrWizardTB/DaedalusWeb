@@ -780,6 +780,10 @@ impl AppState {
     /// Live View for `file` (an HTML page) or the project's web root.
     /// Without a file: the active tab when it is an HTML page, else the project.
     fn live_view(&mut self, file: Option<PathBuf>) -> Option<Command> {
+        if !self.config.plugins.is_enabled(crate::plugins::LIVE_VIEW) {
+            self.report("Live View is off: turn it on in Plugins (Daedalus)", true);
+            return None;
+        }
         let file = file.or_else(|| {
             let path = self.active_tab()?.path.clone()?;
             let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();

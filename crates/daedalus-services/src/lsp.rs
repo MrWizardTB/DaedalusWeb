@@ -1256,6 +1256,9 @@ fn extra_bin_dirs() -> Vec<PathBuf> {
         home.join(".n/bin"),
         home.join(".npm-global/bin"),
         home.join(".bun/bin"),
+        // The .NET install script's default, and `dotnet tool install -g`.
+        home.join(".dotnet"),
+        home.join(".dotnet/tools"),
     ];
     // rustup toolchains (rust-analyzer ships there), preferring stable.
     if let Ok(rd) = std::fs::read_dir(home.join(".rustup/toolchains")) {
@@ -1469,6 +1472,89 @@ pub fn which(name: &str) -> Option<String> {
         .map(|d| d.join(name))
         .find(|p| p.is_file())
         .map(|p| p.display().to_string())
+}
+
+/// The message for a program that could not be started: when it is not
+/// installed (not on `PATH` nor in a toolchain folder), which toolchain to
+/// install instead of the spawner's raw error.
+pub fn start_error(program: &str, err: impl std::fmt::Display) -> String {
+    if which(program).is_some() {
+        return format!("Cannot start {program}: {err}");
+    }
+    let base = Path::new(program)
+        .file_name()
+        .map_or(program.to_owned(), |n| n.to_string_lossy().into_owned());
+    match install_tip(&base) {
+        Some((what, url)) => {
+            format!("{base} was not found. Install {what} ({url}), then restart the IDE.")
+        }
+        None => format!("{base} was not found on PATH. Install it, then restart the IDE."),
+    }
+}
+
+/// Toolchain and download page for a program the templates run.
+fn install_tip(program: &str) -> Option<(&'static str, &'static str)> {
+    Some(match program {
+        "dotnet" => (".NET SDK 8", "https://dot.net"),
+        "cargo" | "rustc" => ("Rust", "https://rustup.rs"),
+        "go" => ("Go", "https://go.dev/dl"),
+        "node" | "npm" | "npx" => ("Node.js", "https://nodejs.org"),
+        "pnpm" => ("pnpm", "https://pnpm.io"),
+        "bun" => ("Bun", "https://bun.sh"),
+        "deno" => ("Deno", "https://deno.com"),
+        "python" | "python3" | "pip" => ("Python 3", "https://python.org/downloads"),
+        "uv" => ("uv", "https://docs.astral.sh/uv"),
+        "java" | "javac" => ("a JDK", "https://adoptium.net"),
+        "mvn" => ("Maven", "https://maven.apache.org"),
+        "gradle" => ("Gradle", "https://gradle.org/install"),
+        "kotlin" | "kotlinc" => ("Kotlin", "https://kotlinlang.org"),
+        "groovy" => ("Groovy", "https://groovy-lang.org/install.html"),
+        "php" => ("PHP 8", "https://php.net/downloads"),
+        "composer" => ("Composer", "https://getcomposer.org"),
+        "ruby" | "bundle" | "gem" | "rake" => ("Ruby", "https://ruby-lang.org"),
+        "lua" | "luajit" => ("Lua", "https://lua.org"),
+        "love" => ("LÖVE", "https://love2d.org"),
+        "fennel" => ("Fennel", "https://fennel-lang.org"),
+        "lune" => ("Lune (Luau runtime)", "https://lune-org.github.io/docs"),
+        "swift" => ("Swift", "https://swift.org/install"),
+        "dart" => ("the Dart SDK", "https://dart.dev/get-dart"),
+        "flutter" => ("Flutter", "https://flutter.dev"),
+        "gcc" | "g++" | "cc" | "c++" | "make" => (
+            "a C/C++ compiler (gcc or clang) and make",
+            "https://gcc.gnu.org",
+        ),
+        "clang" | "clang++" => ("Clang", "https://llvm.org"),
+        "cmake" => ("CMake", "https://cmake.org/download"),
+        "meson" => ("Meson", "https://mesonbuild.com"),
+        "nasm" => ("NASM", "https://nasm.us"),
+        "as" | "ld" => ("GNU binutils", "https://gnu.org/software/binutils"),
+        "docker" => ("Docker", "https://docs.docker.com/get-docker"),
+        "kubectl" => ("kubectl", "https://kubernetes.io/docs/tasks/tools"),
+        "helm" => ("Helm", "https://helm.sh"),
+        "terraform" => (
+            "Terraform",
+            "https://developer.hashicorp.com/terraform/install",
+        ),
+        "ansible-playbook" => ("Ansible", "https://docs.ansible.com"),
+        "sqlite3" => ("SQLite", "https://sqlite.org/download.html"),
+        "mysql" => ("the MySQL client", "https://dev.mysql.com/downloads"),
+        "psql" => ("the PostgreSQL client", "https://postgresql.org/download"),
+        "dbt" => ("dbt", "https://docs.getdbt.com"),
+        "bats" => ("bats-core", "https://github.com/bats-core/bats-core"),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod start_error_tests {
+    use super::*;
+
+    #[test]
+    fn missing_tool_names_its_toolchain() {
+        let m = start_error("dotnet-surely-missing", "x");
+        assert!(m.contains("was not found"), "{m}");
+        assert!(start_error("dotnet", "x").contains("dot.net") || which("dotnet").is_some());
+    }
 }
 
 #[cfg(test)]

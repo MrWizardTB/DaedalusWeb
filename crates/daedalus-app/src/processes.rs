@@ -429,7 +429,7 @@ pub fn capture(launch: &Launch, timeout: Duration) -> Result<String, String> {
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Cannot start {}: {e}", launch.program))?;
+        .map_err(|e| daedalus_core::lsp::start_error(&launch.program, e))?;
     let mut out = child.stdout.take().ok_or("no stdout")?;
     let mut err = child.stderr.take().ok_or("no stderr")?;
     let reader = std::thread::spawn(move || {
@@ -555,7 +555,7 @@ fn start_piped(
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Cannot start {}: {e}", cfg.program))?;
+        .map_err(|e| daedalus_core::lsp::start_error(&cfg.program, e))?;
     if let Some(out) = child.stdout.take() {
         spawn_reader(
             out,
@@ -634,7 +634,7 @@ fn start_pty(
     let child = pair
         .slave
         .spawn_command(cmd)
-        .map_err(|e| format!("Cannot start {}: {e}", cfg.program))?;
+        .map_err(|e| daedalus_core::lsp::start_error(&cfg.program, e))?;
     drop(pair.slave);
     let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;

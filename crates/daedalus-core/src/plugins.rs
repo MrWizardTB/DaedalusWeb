@@ -71,6 +71,10 @@ impl PluginCategory {
     }
 }
 
+/// The Live View plugin's id: built into every edition, on until it is
+/// switched off in Plugins.
+pub const LIVE_VIEW: &str = "live-view";
+
 /// How a plugin is detected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probe {
@@ -108,7 +112,7 @@ impl PluginDef {
         matches!(
             self.probe,
             Probe::Lsp(_) | Probe::Adapter(_) | Probe::Shared(_)
-        )
+        ) || self.id == LIVE_VIEW
     }
 
     /// The shared plugin behind this row, if it is one.
@@ -627,6 +631,17 @@ fn fixed_catalog() -> &'static [PluginDef] {
             install: "",
             note: "",
             badge: "",
+        },
+        PluginDef {
+            id: LIVE_VIEW,
+            name: "Live View",
+            vendor: "bundled",
+            category: Daedalus,
+            description: "Serves an HTML page or the project's web root on 127.0.0.1 and opens it in the browser; the page reloads when a file is saved. Ctrl+Shift+L, the toolbar's globe, or right-click an HTML file → Open In → Browser.",
+            probe: Probe::Bundled,
+            install: "",
+            note: "",
+            badge: "html",
         },
     ];
     C

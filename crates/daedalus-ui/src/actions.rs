@@ -152,9 +152,22 @@ pub fn menu_bar() -> Vec<(&'static str, Vec<MenuEntry>)> {
         .collect()
 }
 
-/// Live View is offered in editions that edit HTML (Web, PHP).
+static LIVE_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Live View is a built-in plugin in every edition; its menu items and
+/// buttons show while it is enabled in Plugins.
 pub fn live_view_available() -> bool {
-    daedalus_core::edition::allows(daedalus_core::Language::Html)
+    LIVE_VIEW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Follow the Live View plugin's switch (once per frame), so turning it off
+/// in Plugins hides it at once, in the cached menus too.
+pub fn sync_live_view(state: &daedalus_core::AppState) {
+    let on = state
+        .config
+        .plugins
+        .is_enabled(daedalus_core::plugins::LIVE_VIEW);
+    LIVE_VIEW.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Drop `ShowWindow` entries for absent tool windows, then tidy separators.
@@ -165,10 +178,6 @@ fn for_edition(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
             MenuEntry::Action(a)
                 if matches!(a.command, Command::ShowWindow(w)
                     if !w.in_edition()) => {}
-            // Live View only where the edition edits HTML (Web, PHP).
-            MenuEntry::Action(a)
-                if matches!(a.command, Command::LiveView(_) | Command::StopLive)
-                    && !live_view_available() => {}
             MenuEntry::Submenu(name, v) => out.push(MenuEntry::Submenu(name, for_edition(v))),
             MenuEntry::Separator
                 if out.is_empty() || matches!(out.last(), Some(MenuEntry::Separator)) => {}
