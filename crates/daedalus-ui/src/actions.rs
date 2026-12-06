@@ -1,6 +1,7 @@
 //! The action table: one list that drives the menu bar, the keymap and
 //! (from milestone 3) the "Actions" category of Search Everywhere.
 
+use daedalus_core::build::BuildAction;
 use daedalus_core::text_ops::{FindAction, LineOp};
 use daedalus_core::{
     BookmarkAction, Command, DebugAction, EditorAction, FileAction, InsightAction, ProfilerAction,
@@ -152,22 +153,22 @@ pub fn menu_bar() -> Vec<(&'static str, Vec<MenuEntry>)> {
         .collect()
 }
 
-static LIVE_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static LIVE_EDIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Live View is a built-in plugin in every edition; its menu items and
+/// Live Edit is a built-in plugin in every edition; its menu items and
 /// buttons show while it is enabled in Plugins.
-pub fn live_view_available() -> bool {
-    LIVE_VIEW.load(std::sync::atomic::Ordering::Relaxed)
+pub fn live_edit_available() -> bool {
+    LIVE_EDIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Follow the Live View plugin's switch (once per frame), so turning it off
+/// Follow the Live Edit plugin's switch (once per frame), so turning it off
 /// in Plugins hides it at once, in the cached menus too.
-pub fn sync_live_view(state: &daedalus_core::AppState) {
+pub fn sync_live_edit(state: &daedalus_core::AppState) {
     let on = state
         .config
         .plugins
-        .is_enabled(daedalus_core::plugins::LIVE_VIEW);
-    LIVE_VIEW.store(on, std::sync::atomic::Ordering::Relaxed);
+        .is_enabled(daedalus_core::plugins::LIVE_EDIT);
+    LIVE_EDIT.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Drop `ShowWindow` entries for absent tool windows, then tidy separators.
@@ -435,6 +436,18 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
         (
             "Build",
             vec![
+                act(
+                    "Build Project",
+                    Command::Build(BuildAction::Build),
+                    ks(CTRL, Key::F9),
+                ),
+                act(
+                    "Rebuild Project",
+                    Command::Build(BuildAction::Rebuild),
+                    None,
+                ),
+                act("Clean Project", Command::Build(BuildAction::Clean), None),
+                MenuEntry::Separator,
                 act("Build and Run", Command::Run, ks(SHIFT, Key::F10)),
                 act(
                     "Profile",
@@ -456,11 +469,11 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
                 ),
                 act("Test Project", Command::TestProject, None),
                 act(
-                    "Live View in Browser",
-                    Command::LiveView(None),
+                    "Live Edit in Browser",
+                    Command::LiveEdit(None),
                     ks(or(CTRL, SHIFT), Key::L),
                 ),
-                act("Stop Live View", Command::StopLive, None),
+                act("Stop Live Edit", Command::StopLive, None),
                 act(
                     "Debug",
                     Command::Debug(DebugAction::Start),

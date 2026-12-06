@@ -10,7 +10,7 @@ macro_rules! p {
     };
 }
 
-/// Every pair's name (`lang-rust`, `class`, `live-view`…).
+/// Every pair's name (`lang-rust`, `class`, `live-edit`…).
 #[cfg(test)]
 pub(crate) const NAMES: &[&str] = &[
     "lang-abap",
@@ -161,7 +161,7 @@ pub(crate) const NAMES: &[&str] = &[
     "enum",
     "interface",
     "variable",
-    "live-view",
+    "live-edit",
     "browser",
     "error",
     "warning",
@@ -325,7 +325,7 @@ pub(crate) fn pair(name: &str) -> Option<(&'static [u8], &'static [u8])> {
         "enum" => p!("enum"),
         "interface" => p!("interface"),
         "variable" => p!("variable"),
-        "live-view" => p!("live-view"),
+        "live-edit" => p!("live-edit"),
         "browser" => p!("browser"),
         "error" => p!("error"),
         "warning" => p!("warning"),

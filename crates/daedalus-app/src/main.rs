@@ -8,6 +8,7 @@ mod debug_adapter;
 mod file_edits;
 mod git_jobs;
 mod language_server;
+mod live_edit_sync;
 mod processes;
 mod profiler;
 mod shift_shift;

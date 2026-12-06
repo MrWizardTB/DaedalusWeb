@@ -258,6 +258,23 @@ pub struct RunState {
     shown: [usize; 2],
     /// Typed lines whose terminal echo has not arrived yet.
     pending_echo: std::collections::VecDeque<String>,
+    /// Steps still to run after the current one succeeds (Build › Rebuild,
+    /// before-launch steps); cleared when a step fails or is stopped.
+    pub queue: std::collections::VecDeque<Queued>,
+}
+
+/// A step waiting in [`RunState::queue`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Queued {
+    /// A process in the Run console.
+    Launch {
+        name: String,
+        launch: run::Launch,
+        show_run: bool,
+    },
+    /// Start debugging the selected configuration (after its before-launch
+    /// steps).
+    Debug,
 }
 
 /// Run/Debug Configurations dialog draft.
@@ -670,7 +687,7 @@ pub struct AppState {
     pub find: crate::text_ops::FindState,
     /// The Website tool window's site.
     pub website: crate::website_state::WebsiteUi,
-    /// Live View: the running server's root URL.
+    /// Live Edit: the running server's root URL.
     pub live_url: Option<String>,
     /// The Diff window's content while it is open.
     pub diff: Option<crate::git_ui::DiffView>,
@@ -780,11 +797,11 @@ impl AppState {
         self.active_editor = Some(self.editors.len() - 1);
     }
 
-    /// Live View for `file` (an HTML page) or the project's web root.
+    /// Live Edit for `file` (an HTML page) or the project's web root.
     /// Without a file: the active tab when it is an HTML page, else the project.
-    fn live_view(&mut self, file: Option<PathBuf>) -> Option<Command> {
-        if !self.config.plugins.is_enabled(crate::plugins::LIVE_VIEW) {
-            self.report("Live View is off: turn it on in Plugins (Daedalus)", true);
+    fn live_edit(&mut self, file: Option<PathBuf>) -> Option<Command> {
+        if !self.config.plugins.is_enabled(crate::plugins::LIVE_EDIT) {
+            self.report("Live Edit is off: turn it on in Plugins (Daedalus)", true);
             return None;
         }
         let file = file.or_else(|| {
@@ -796,13 +813,13 @@ impl AppState {
         let (root, open) = match (file, project) {
             (Some(f), Some(p)) if f.starts_with(&p) => {
                 // The web root when the page is in it, so `/style.css` links work.
-                let web = crate::live_server::web_root(&p);
+                let web = crate::live_edit::web_root(&p);
                 (if f.starts_with(&web) { web } else { p }, Some(f))
             }
             (Some(f), _) => (f.parent()?.to_path_buf(), Some(f)),
-            (None, Some(p)) => (crate::live_server::web_root(&p), None),
+            (None, Some(p)) => (crate::live_edit::web_root(&p), None),
             (None, None) => {
-                self.report("Open a project or an HTML file to use Live View", true);
+                self.report("Open a project or an HTML file to use Live Edit", true);
                 return None;
             }
         };
@@ -1451,11 +1468,11 @@ impl AppState {
                     self.delete_path(&path);
                 }
             }
-            Command::LiveView(file) => return self.live_view(file),
+            Command::LiveEdit(file) => return self.live_edit(file),
             Command::LiveStatus(url) => {
                 if let Some(u) = &url {
                     self.report(
-                        format!("Live View at {u}: pages reload when files change"),
+                        format!("Live Edit at {u}: the browser follows your edits, no save needed"),
                         false,
                     );
                 }
@@ -1562,6 +1579,7 @@ impl AppState {
                 }
             }
             Command::Run => self.start_run(),
+            Command::Build(action) => self.build_project(action, true),
             Command::RunCurrentFile => self.run_current_file(),
             Command::Stop => {
                 if self.run.status == RunStatus::Running {
@@ -1640,6 +1658,7 @@ impl AppState {
                     secs: 0.0,
                     success: false,
                 };
+                self.run.queue.clear();
                 self.report(why, true);
             }
             Command::RunFinished {
@@ -1671,6 +1690,7 @@ impl AppState {
                     .push_line(ConsoleLine::new(ConsoleKind::Normal, ""));
                 self.run.push_line(ConsoleLine::new(kind, text));
                 self.run.status = RunStatus::Finished { secs, success };
+                self.continue_queue(success, stopped);
             }
             Command::NewTerminal(shell) => self.new_terminal(shell.as_deref(), None),
             Command::SelectTerminal(i) => {
@@ -1951,21 +1971,175 @@ impl AppState {
     /// Build › Re-run on save: after a save, run the last run
     /// configuration again — only once something has been run in this
     /// session, and never interrupting a run that may not be restarted.
+    /// Build › Build on save: otherwise, build the project.
     fn rerun_on_save(&mut self) {
-        if !self.config.build.rerun_on_save || self.project.root.is_none() {
+        if self.project.root.is_none() {
             return;
         }
-        let restartable = self
-            .run
-            .configs
-            .get(self.run.selected)
-            .or(self.run.configs.first())
-            .is_some_and(|c| c.restart_if_running);
-        match self.run.status {
-            RunStatus::Idle => {}
-            RunStatus::Running if !restartable => {}
-            _ => self.start_run(),
+        if self.config.build.rerun_on_save {
+            let restartable = self
+                .run
+                .configs
+                .get(self.run.selected)
+                .or(self.run.configs.first())
+                .is_some_and(|c| c.restart_if_running);
+            match self.run.status {
+                RunStatus::Idle => {}
+                RunStatus::Running if !restartable => {}
+                _ => {
+                    self.start_run();
+                    return;
+                }
+            }
         }
+        if self.config.build.build_on_save
+            && self.run.status != RunStatus::Running
+            && self.run.queue.is_empty()
+        {
+            self.build_project(crate::build::BuildAction::Build, false);
+        }
+    }
+
+    /// Values for `$FILE$` and the other file macros: the active editor's
+    /// file.
+    pub fn launch_macros(&self) -> run::Macros {
+        run::Macros::with_file(
+            self.active_editor
+                .and_then(|i| self.editors.get(i))
+                .and_then(|t| t.path.clone()),
+        )
+    }
+
+    /// Build › Build / Rebuild / Clean Project, in the Run console.
+    fn build_project(&mut self, action: crate::build::BuildAction, show_run: bool) {
+        let Some(root) = self.project.root.clone() else {
+            self.report("Open a project to build it", true);
+            return;
+        };
+        if self.run.status == RunStatus::Running {
+            self.report(
+                "A process is already running; stop it first (Ctrl+F2)",
+                true,
+            );
+            return;
+        }
+        let steps = match crate::build::steps(&root, action, &self.config) {
+            Ok(s) => s,
+            Err(e) => {
+                self.report(format!("{}: {e}", action.title()), true);
+                return;
+            }
+        };
+        if !self.save_all() {
+            return;
+        }
+        self.run_queue(
+            steps
+                .into_iter()
+                .map(|launch| Queued::Launch {
+                    name: launch.name.clone(),
+                    launch,
+                    show_run,
+                })
+                .collect(),
+        );
+    }
+
+    /// The before-launch steps of `cfg`, ready to queue.
+    pub(crate) fn before_launch_steps(
+        &self,
+        root: &Path,
+        cfg: &RunConfig,
+    ) -> Result<Vec<Queued>, String> {
+        let macros = self.launch_macros();
+        let mut out = Vec::with_capacity(cfg.before_launch.len());
+        let queued = |launch: run::Launch| Queued::Launch {
+            name: launch.name.clone(),
+            launch,
+            show_run: cfg.activate_tool_window,
+        };
+        for step in &cfg.before_launch {
+            match step {
+                run::BeforeLaunch::Build => {
+                    let steps =
+                        crate::build::steps(root, crate::build::BuildAction::Build, &self.config)
+                            .map_err(|e| format!("Before launch: {e}"))?;
+                    out.extend(steps.into_iter().map(queued));
+                }
+                run::BeforeLaunch::RunConfig(name) => {
+                    let other = self
+                        .run
+                        .configs
+                        .iter()
+                        .find(|c| c.name == *name)
+                        .ok_or_else(|| format!("Before launch: no configuration named “{name}”"))?;
+                    let launch = other
+                        .launch_with(root, &self.config, &macros)
+                        .map_err(|e| format!("Before launch “{name}”: {e}"))?;
+                    out.push(queued(launch));
+                }
+                run::BeforeLaunch::Command(cmd) => {
+                    let mut shell = RunConfig::new(cmd.clone(), run::RunKind::Shell);
+                    shell.command = cmd.clone();
+                    shell.emulate_terminal = false;
+                    let launch = shell
+                        .launch_with(root, &self.config, &macros)
+                        .map_err(|e| format!("Before launch: {e}"))?;
+                    out.push(queued(launch));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Run `steps` one after another in a fresh Run console.
+    pub(crate) fn run_queue(&mut self, steps: Vec<Queued>) {
+        if self.run.status == RunStatus::Running {
+            self.report(
+                "A process is already running; stop it first (Ctrl+F2)",
+                true,
+            );
+            return;
+        }
+        self.run.queue = steps.into();
+        self.run.console.clear();
+        self.next_queued();
+    }
+
+    fn next_queued(&mut self) {
+        match self.run.queue.pop_front() {
+            Some(Queued::Launch {
+                name,
+                launch,
+                show_run,
+            }) => self.launch_step(&name, launch, show_run),
+            Some(Queued::Debug) => self.start_debug_now(),
+            None => {}
+        }
+    }
+
+    /// A step ended: start the next one, or drop the rest after a failure.
+    fn continue_queue(&mut self, success: bool, stopped: bool) {
+        if self.run.queue.is_empty() {
+            return;
+        }
+        if success {
+            self.run
+                .push_line(ConsoleLine::new(ConsoleKind::Normal, ""));
+            self.next_queued();
+            return;
+        }
+        let left = self.run.queue.len();
+        self.run.queue.clear();
+        let why = if stopped { "stopped" } else { "failed" };
+        self.report(
+            format!(
+                "{} {why}; {left} remaining step{} skipped",
+                self.run.config_name,
+                if left == 1 { "" } else { "s" }
+            ),
+            true,
+        );
     }
 
     fn start_run(&mut self) {
@@ -1998,8 +2172,15 @@ impl AppState {
             }
             return;
         }
-        let launch = match cfg.launch(&root, &self.config) {
+        let launch = match cfg.launch_with(&root, &self.config, &self.launch_macros()) {
             Ok(l) => l,
+            Err(e) => {
+                self.report(format!("Cannot run {}: {e}", cfg.name), true);
+                return;
+            }
+        };
+        let mut steps = match self.before_launch_steps(&root, &cfg) {
+            Ok(s) => s,
             Err(e) => {
                 self.report(format!("Cannot run {}: {e}", cfg.name), true);
                 return;
@@ -2008,7 +2189,16 @@ impl AppState {
         if cfg.save_before_launch && !self.save_all() {
             return;
         }
-        self.launch_adhoc(&cfg.name, launch, cfg.activate_tool_window);
+        if steps.is_empty() {
+            self.launch_adhoc(&cfg.name, launch, cfg.activate_tool_window);
+            return;
+        }
+        steps.push(Queued::Launch {
+            name: cfg.name.clone(),
+            launch,
+            show_run: cfg.activate_tool_window,
+        });
+        self.run_queue(steps);
     }
 
     /// Run › Run Current File: save, then run the active file by its `#!`
@@ -2119,8 +2309,14 @@ impl AppState {
             );
             return;
         }
-        self.run.config_name = name.to_owned();
+        self.run.queue.clear();
         self.run.console.clear();
+        self.launch_step(name, launch, show_run);
+    }
+
+    /// Start one process in the Run console, keeping what it shows.
+    fn launch_step(&mut self, name: &str, launch: run::Launch, show_run: bool) {
+        self.run.config_name = name.to_owned();
         self.run.reset_io(&launch.input);
         self.run.push_line(ConsoleLine::new(
             ConsoleKind::Dim,
@@ -3351,6 +3547,74 @@ mod tests {
         s.config.build.rerun_on_save = false;
         type_x(&mut s);
         assert!(!started(&s.apply(Command::SaveAll)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn build_queue_runs_steps_in_order_and_stops_at_a_failure() {
+        let _langs = crate::edition::all_languages();
+        let dir = std::env::temp_dir().join(format!("daedalus-buildq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"maze\"\n").unwrap();
+        let mut s = AppState::default();
+        s.apply(Command::OpenProject(dir.clone()));
+        let started = |fx: &[Command]| -> Vec<String> {
+            fx.iter()
+                .filter_map(|c| match c {
+                    Command::StartRun(l) => Some(format!("{} {}", l.program, l.args.join(" "))),
+                    _ => None,
+                })
+                .collect()
+        };
+        let finish = |s: &mut AppState, code: i32| {
+            s.apply(Command::RunFinished {
+                code: Some(code),
+                millis: 5,
+                stopped: false,
+            })
+        };
+        use crate::build::BuildAction;
+
+        // Rebuild: clean, then build once clean succeeded.
+        assert_eq!(
+            started(&s.apply(Command::Build(BuildAction::Rebuild))),
+            ["cargo clean"]
+        );
+        assert_eq!(started(&finish(&mut s, 0)), ["cargo build --color never"]);
+        assert!(started(&finish(&mut s, 0)).is_empty());
+
+        // A failing step drops the rest.
+        s.apply(Command::Build(BuildAction::Rebuild));
+        assert!(started(&finish(&mut s, 1)).is_empty());
+        assert!(s.run.queue.is_empty());
+
+        // Before launch: build, a command, then the program, macros expanded.
+        let mut app = RunConfig::new("app", run::RunKind::Shell);
+        app.command = "echo $PROJECT_NAME$".into();
+        app.before_launch = vec![
+            run::BeforeLaunch::Build,
+            run::BeforeLaunch::Command("true".into()),
+        ];
+        s.run.configs = vec![app];
+        s.run.selected = 0;
+        assert_eq!(
+            started(&s.apply(Command::Run)),
+            ["cargo build --color never"]
+        );
+        assert_eq!(started(&finish(&mut s, 0)), ["true "]);
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(started(&finish(&mut s, 0)), [format!("echo {name}")]);
+        assert_eq!(s.run.config_name, "app");
+
+        // A before-launch step naming a missing configuration stops early.
+        s.apply(Command::RunFinished {
+            code: Some(0),
+            millis: 5,
+            stopped: false,
+        });
+        s.run.configs[0].before_launch = vec![run::BeforeLaunch::RunConfig("nope".into())];
+        assert!(started(&s.apply(Command::Run)).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

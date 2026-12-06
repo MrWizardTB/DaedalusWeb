@@ -4,11 +4,12 @@
 //! creation and the settings file. Depends only on `daedalus-lang`;
 //! never on the application state or the UI.
 
+pub mod build;
 pub mod config;
 pub mod dap;
 pub mod database;
 pub mod dev_tools;
-pub mod live_server;
+pub mod live_edit;
 pub mod ls_server;
 pub mod lsp;
 pub mod mysql;

@@ -677,10 +677,12 @@ pub enum Command {
     TreeChangedOnDisk,
     /// Show a folder in the system file manager (effect for the app layer).
     OpenExternally(PathBuf),
-    /// Live View: serve the project's web root (`None`) or the folder of
+    /// Build › Build / Rebuild / Clean Project with the project's build tool.
+    Build(crate::build::BuildAction),
+    /// Live Edit: serve the project's web root (`None`) or the folder of
     /// this HTML file on 127.0.0.1 and open it in the browser; the page
     /// reloads when a file changes.
-    LiveView(Option<PathBuf>),
+    LiveEdit(Option<PathBuf>),
     /// Effect: start the live server for `root` (or reuse it) and open
     /// `open` (or the root page) in the browser.
     StartLive {

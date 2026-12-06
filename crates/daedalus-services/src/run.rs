@@ -127,6 +127,171 @@ pub struct RunConfig {
     /// Batch input: a file (`$PROJECT_DIR$`-relative or absolute) sent to the
     /// program's stdin, which is then closed. Empty: type input in the console.
     pub redirect_input: String,
+    /// A dotenv file (`KEY=value` lines) loaded before [`RunConfig::env`],
+    /// which overrides it. `$PROJECT_DIR$`-relative or absolute; empty: none.
+    pub env_file: String,
+    /// Steps run in the Run console before the program starts (for Run and
+    /// for Debug); the launch is cancelled when one fails.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub before_launch: Vec<BeforeLaunch>,
+}
+
+/// A step before a configuration starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BeforeLaunch {
+    /// Build › Build Project.
+    Build,
+    /// Another configuration of the project, by name (its own
+    /// before-launch steps are not run, so chains cannot loop).
+    RunConfig(String),
+    /// A command line, run in the project root (macros expand).
+    Command(String),
+}
+
+impl BeforeLaunch {
+    /// Shown in the dialog's Before launch list.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Build => "Build Project".to_owned(),
+            Self::RunConfig(name) => format!("Run “{name}”"),
+            Self::Command(cmd) => format!("Run command: {cmd}"),
+        }
+    }
+}
+
+/// `$MACRO$`s a configuration may use in its command, arguments, working
+/// directory, environment, environment file and input file, with what each
+/// becomes.
+pub const MACROS: &[(&str, &str)] = &[
+    (PROJECT_DIR, "the project folder"),
+    ("$PROJECT_NAME$", "the project folder's name"),
+    ("$FILE$", "the active editor's file"),
+    ("$FILE_DIR$", "the folder of the active editor's file"),
+    ("$FILE_NAME$", "the active editor's file name"),
+    (
+        "$FILE_NAME_WITHOUT_EXTENSION$",
+        "the active editor's file name without its extension",
+    ),
+    ("$USER_HOME$", "your home folder"),
+];
+
+/// What the file macros refer to at launch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Macros {
+    /// The active editor's file, if there is one.
+    pub file: Option<PathBuf>,
+}
+
+impl Macros {
+    pub fn with_file(file: Option<PathBuf>) -> Self {
+        Self { file }
+    }
+
+    /// `s` with every known macro replaced.
+    ///
+    /// # Errors
+    ///
+    /// A file macro without an active file, or `$USER_HOME$` without a
+    /// home folder.
+    pub fn expand(&self, s: &str, root: &Path) -> Result<String, String> {
+        if !s.contains('$') {
+            return Ok(s.to_owned());
+        }
+        let mut out = s.to_owned();
+        for (name, _) in MACROS {
+            if out.contains(name) {
+                let value = self.value(name, root)?;
+                out = out.replace(name, &value);
+            }
+        }
+        Ok(out)
+    }
+
+    fn value(&self, name: &str, root: &Path) -> Result<String, String> {
+        let lossy = |p: &Path| p.to_string_lossy().into_owned();
+        let file = || {
+            self.file
+                .as_deref()
+                .ok_or_else(|| format!("{name} needs a file open in the editor"))
+        };
+        Ok(match name {
+            PROJECT_DIR => lossy(root),
+            "$PROJECT_NAME$" => root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            "$FILE$" => lossy(file()?),
+            "$FILE_DIR$" => file()?.parent().map(lossy).unwrap_or_default(),
+            "$FILE_NAME$" => file()?
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            "$FILE_NAME_WITHOUT_EXTENSION$" => file()?
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            "$USER_HOME$" => std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| h.to_string_lossy().into_owned())
+                .ok_or("$USER_HOME$: no home folder is set")?,
+            other => other.to_owned(),
+        })
+    }
+
+    /// [`Macros::expand`] over each argument.
+    ///
+    /// # Errors
+    ///
+    /// As [`Macros::expand`].
+    pub fn expand_all(&self, args: Vec<String>, root: &Path) -> Result<Vec<String>, String> {
+        args.into_iter().map(|a| self.expand(&a, root)).collect()
+    }
+}
+
+/// A `$PROJECT_DIR$`-relative, relative or absolute path setting.
+fn resolve_path(value: &str, root: &Path) -> PathBuf {
+    let expanded = match value.strip_prefix(PROJECT_DIR) {
+        Some(rest) => root.join(rest.trim_start_matches(['/', '\\'])),
+        None => PathBuf::from(value),
+    };
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        root.join(expanded)
+    }
+}
+
+/// Parse a dotenv file: `KEY=value` lines, optional `export `, `#`
+/// comments, and values in single or double quotes.
+///
+/// # Errors
+///
+/// A line that is not `KEY=value` (with its line number).
+pub fn parse_env_file(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(format!("Line {}: expected KEY=value", n + 1));
+        };
+        let k = k.trim();
+        if k.is_empty() || k.contains(char::is_whitespace) {
+            return Err(format!("Line {}: bad variable name “{k}”", n + 1));
+        }
+        let v = v.trim();
+        let v = match (v.chars().next(), v.chars().last()) {
+            (Some(q @ ('"' | '\'')), Some(e)) if v.len() >= 2 && q == e => &v[1..v.len() - 1],
+            // An unquoted value ends at an inline comment.
+            _ => v.split(" #").next().unwrap_or(v).trim_end(),
+        };
+        out.push((k.to_owned(), v.to_owned()));
+    }
+    Ok(out)
 }
 
 impl Default for RunConfig {
@@ -149,23 +314,47 @@ impl RunConfig {
             restart_if_running: false,
             emulate_terminal: true,
             redirect_input: String::new(),
+            env_file: String::new(),
+            before_launch: Vec::new(),
         }
+    }
+
+    /// The environment for a launch: the environment file's variables,
+    /// then [`RunConfig::env`] (which wins), macros expanded.
+    ///
+    /// # Errors
+    ///
+    /// A missing or malformed environment file, a bad `env` entry, or a
+    /// macro that cannot be expanded.
+    pub fn env_pairs(&self, root: &Path, macros: &Macros) -> Result<Vec<(String, String)>, String> {
+        let mut pairs = Vec::new();
+        let file = self.env_file.trim();
+        if !file.is_empty() {
+            let path = resolve_path(&macros.expand(file, root)?, root);
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| format!("Cannot read environment file {}: {e}", path.display()))?;
+            pairs = parse_env_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        for (k, v) in parse_env(&self.env)? {
+            let v = macros.expand(&v, root)?;
+            pairs.retain(|(old, _)| *old != k);
+            pairs.push((k, v));
+        }
+        Ok(pairs)
     }
 
     /// Where the program's stdin comes from.
     pub fn input(&self, root: &Path) -> RunInput {
+        self.input_with(root, &Macros::default())
+    }
+
+    fn input_with(&self, root: &Path, macros: &Macros) -> RunInput {
         let file = self.redirect_input.trim();
         if !file.is_empty() {
-            let expanded = match file.strip_prefix(PROJECT_DIR) {
-                Some(rest) => root.join(rest.trim_start_matches(['/', '\\'])),
-                None => PathBuf::from(file),
-            };
-            let path = if expanded.is_absolute() {
-                expanded
-            } else {
-                root.join(expanded)
-            };
-            RunInput::File(path)
+            let file = macros
+                .expand(file, root)
+                .unwrap_or_else(|_| file.to_owned());
+            RunInput::File(resolve_path(&file, root))
         } else if self.emulate_terminal {
             RunInput::Terminal
         } else {
@@ -173,8 +362,19 @@ impl RunConfig {
         }
     }
 
-    /// The process to start, with build settings applied.
+    /// The process to start, with build settings applied (no active file:
+    /// file macros fail).
     pub fn launch(&self, root: &Path, config: &Config) -> Result<Launch, String> {
+        self.launch_with(root, config, &Macros::default())
+    }
+
+    /// [`RunConfig::launch`] with macros expanded against `macros`.
+    pub fn launch_with(
+        &self,
+        root: &Path,
+        config: &Config,
+        macros: &Macros,
+    ) -> Result<Launch, String> {
         if !self.kind.in_edition() {
             return Err(format!(
                 "{} configurations are not part of {}",
@@ -182,10 +382,12 @@ impl RunConfig {
                 crate::edition::PRODUCT_NAME
             ));
         }
-        let command = split_args(&self.command)?;
-        let program_args = split_args(&self.program_args)?;
-        let env = parse_env(&self.env)?;
-        let cwd = self.resolve_cwd(root);
+        let command = macros.expand_all(split_args(&self.command)?, root)?;
+        let program_args = macros.expand_all(split_args(&self.program_args)?, root)?;
+        // Gradle and Maven get the arguments as one string (their own quoting).
+        let raw_args = macros.expand(self.program_args.trim(), root)?;
+        let env = self.env_pairs(root, macros)?;
+        let cwd = resolve_path(&macros.expand(self.cwd_setting(), root)?, root);
         let mut args: Vec<String> = Vec::new();
         let mut extra_env: Vec<(String, String)> = Vec::new();
         let program = match self.kind {
@@ -214,16 +416,16 @@ impl RunConfig {
                 if config.build.gradle_offline {
                     args.push("--offline".into());
                 }
-                if !self.program_args.trim().is_empty() {
-                    args.push(format!("--args={}", self.program_args.trim()));
+                if !program_args.is_empty() {
+                    args.push(format!("--args={raw_args}"));
                 }
                 wrapper_or(root, config.build.gradle_use_wrapper, "gradlew", "gradle")
             }
             RunKind::Maven => {
                 args.push("-B".into());
                 args.extend(command);
-                if !self.program_args.trim().is_empty() {
-                    args.push(format!("-Dexec.args={}", self.program_args.trim()));
+                if !program_args.is_empty() {
+                    args.push(format!("-Dexec.args={raw_args}"));
                 }
                 wrapper_or(root, true, "mvnw", "mvn")
             }
@@ -264,7 +466,7 @@ impl RunConfig {
             }
         };
         extra_env.extend(env);
-        let input = self.input(root);
+        let input = self.input_with(root, macros);
         if let RunInput::File(path) = &input
             && !path.is_file()
         {
@@ -280,19 +482,24 @@ impl RunConfig {
         })
     }
 
+    /// The working directory (macros that cannot expand are left as typed).
     pub fn resolve_cwd(&self, root: &Path) -> PathBuf {
-        let wd = self.working_dir.trim();
-        if wd.is_empty() || wd == PROJECT_DIR {
-            return root.to_path_buf();
-        }
-        let expanded = match wd.strip_prefix(PROJECT_DIR) {
-            Some(rest) => root.join(rest.trim_start_matches(['/', '\\'])),
-            None => PathBuf::from(wd),
-        };
-        if expanded.is_absolute() {
-            expanded
-        } else {
-            root.join(expanded)
+        self.resolve_cwd_with(root, &Macros::default())
+    }
+
+    pub fn resolve_cwd_with(&self, root: &Path, macros: &Macros) -> PathBuf {
+        let wd = self.cwd_setting();
+        resolve_path(
+            &macros.expand(wd, root).unwrap_or_else(|_| wd.to_owned()),
+            root,
+        )
+    }
+
+    /// The working directory setting; empty means the project root.
+    fn cwd_setting(&self) -> &str {
+        match self.working_dir.trim() {
+            "" => PROJECT_DIR,
+            wd => wd,
         }
     }
 
@@ -315,7 +522,7 @@ impl RunConfig {
 }
 
 /// `./gradlew` / `./mvnw` when present (and wanted), else the tool on PATH.
-fn wrapper_or(root: &Path, use_wrapper: bool, wrapper: &str, tool: &str) -> String {
+pub(crate) fn wrapper_or(root: &Path, use_wrapper: bool, wrapper: &str, tool: &str) -> String {
     let script = if cfg!(windows) {
         root.join(format!("{wrapper}.bat"))
     } else {
@@ -1197,5 +1404,90 @@ mod tests {
         assert_eq!(strip_ansi("\x1b[1;31merror\x1b[0m: x"), "error: x");
         assert_eq!(strip_ansi("\x1b]0;t\x07ok"), "ok");
         assert_eq!(strip_ansi("plain"), "plain");
+    }
+}
+
+#[cfg(test)]
+mod macro_and_env_file_tests {
+    use super::*;
+
+    #[test]
+    fn macros_expand_in_arguments_and_file_macros_need_a_file() {
+        let root = Path::new("/work/maze");
+        let m = Macros::with_file(Some(PathBuf::from("/work/maze/src/main.rs")));
+        assert_eq!(
+            m.expand(
+                "$FILE_DIR$/$FILE_NAME_WITHOUT_EXTENSION$ in $PROJECT_NAME$",
+                root
+            )
+            .unwrap(),
+            "/work/maze/src/main in maze"
+        );
+        assert_eq!(m.expand("$FILE_NAME$", root).unwrap(), "main.rs");
+        let e = Macros::default().expand("run $FILE$", root).unwrap_err();
+        assert!(e.contains("$FILE$"), "{e}");
+        assert_eq!(
+            Macros::default().expand("no macros", root).unwrap(),
+            "no macros"
+        );
+    }
+
+    #[test]
+    fn env_file_is_loaded_and_explicit_variables_win() {
+        let dir = std::env::temp_dir().join(format!("daedalus-envfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(".env"),
+            "# comment\nexport A=1\nB=\"two words\"\nC='x # y'\nD=plain # note\n",
+        )
+        .unwrap();
+        let mut c = RunConfig::new("app", RunKind::Shell);
+        c.env_file = "$PROJECT_DIR$/.env".into();
+        c.env = "A=override; E=$PROJECT_NAME$".into();
+        let env = c.env_pairs(&dir, &Macros::default()).unwrap();
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("A"), Some("override"));
+        assert_eq!(get("B"), Some("two words"));
+        assert_eq!(get("C"), Some("x # y"));
+        assert_eq!(get("D"), Some("plain"));
+        assert_eq!(get("E"), dir.file_name().and_then(|n| n.to_str()));
+        assert_eq!(env.iter().filter(|(k, _)| k == "A").count(), 1);
+
+        c.env_file = "missing.env".into();
+        assert!(
+            c.env_pairs(&dir, &Macros::default())
+                .unwrap_err()
+                .contains("missing.env")
+        );
+        assert!(
+            parse_env_file("NOEQUALS")
+                .unwrap_err()
+                .starts_with("Line 1")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn before_launch_steps_round_trip_through_run_toml() {
+        let mut c = RunConfig::new("app", RunKind::Shell);
+        c.command = "./app".into();
+        c.before_launch = vec![
+            BeforeLaunch::Build,
+            BeforeLaunch::RunConfig("lint".into()),
+            BeforeLaunch::Command("npm test".into()),
+        ];
+        let file = RunFile {
+            selected: "app".into(),
+            configs: vec![c.clone()],
+        };
+        let text = toml::to_string(&file).unwrap();
+        let back: RunFile = toml::from_str(&text).unwrap();
+        assert_eq!(back.configs[0], c);
+        // Files written before these settings still load.
+        let old: RunFile =
+            toml::from_str("[[config]]\nname = \"x\"\nkind = \"Shell\"\ncommand = \"ls\"\n")
+                .unwrap();
+        assert!(old.configs[0].before_launch.is_empty() && old.configs[0].env_file.is_empty());
     }
 }

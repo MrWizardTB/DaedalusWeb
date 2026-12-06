@@ -10,7 +10,7 @@ pub use daedalus_lang::{
     ls_nav, more_languages, outline, project, servers, shared_plugins, starters, syntax,
 };
 pub use daedalus_services::{
-    config, dap, database, dev_tools, live_server, ls_server, lsp, mysql, new_project, run,
+    build, config, dap, database, dev_tools, live_edit, ls_server, lsp, mysql, new_project, run,
     server_registry, settings, structure, terminal, themes, toolchains, updates, vcs, website,
     welcome,
 };

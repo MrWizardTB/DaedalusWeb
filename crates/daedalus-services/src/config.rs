@@ -149,6 +149,8 @@ pub struct BuildConfig {
     pub cargo_args: String,
     /// Re-run the last run configuration after a file is saved.
     pub rerun_on_save: bool,
+    /// Build › Build Project after a file is saved (when nothing re-runs).
+    pub build_on_save: bool,
 }
 
 impl Default for BuildConfig {
@@ -159,6 +161,7 @@ impl Default for BuildConfig {
             gradle_offline: false,
             cargo_args: String::new(),
             rerun_on_save: true,
+            build_on_save: false,
         }
     }
 }
@@ -405,7 +408,24 @@ pub fn unix_now() -> u64 {
 #[serde(default)]
 pub struct PluginsConfig {
     /// Ids of switched-off plugins.
+    #[serde(deserialize_with = "renamed_plugin_ids")]
     pub disabled: Vec<String>,
+}
+
+/// Plugin ids that were renamed: (old, new). Settings written by an older
+/// version keep their switch under the new id.
+const RENAMED_PLUGINS: &[(&str, &str)] = &[("live-view", "live-edit")];
+
+fn renamed_plugin_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let mut ids = Vec::<String>::deserialize(d)?;
+    for id in &mut ids {
+        if let Some((_, new)) = RENAMED_PLUGINS.iter().find(|(old, _)| id == old) {
+            *id = (*new).to_owned();
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
 }
 
 impl PluginsConfig {
@@ -442,6 +462,15 @@ fn merge_value(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_switched_off_live_view_stays_off_as_live_edit() {
+        let c: super::PluginsConfig =
+            toml::from_str(r#"disabled = ["live-view", "lsp-go"]"#).unwrap();
+        assert!(!c.is_enabled("live-edit"));
+        assert!(!c.is_enabled("lsp-go"));
+        assert!(c.is_enabled("live-view"));
+    }
+
     use super::*;
 
     #[test]
