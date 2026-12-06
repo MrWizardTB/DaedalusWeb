@@ -1,9 +1,13 @@
-//! Live View / Live Server: a small static file server on 127.0.0.1 that
-//! reloads the browser page when a file under its root changes.
+//! Live Edit: a small file server on 127.0.0.1 that shows the editor's
+//! text in the browser as it is typed, before it is saved.
 //!
 //! Only `std`: one accept thread, one thread per request, and a watcher
-//! that polls modification times. HTML responses get a tiny script that asks
-//! `/__daedalus/live` for the current version and reloads when it changes.
+//! that polls modification times. The app pushes unsaved editor text with
+//! [`LiveEditServer::set_unsaved`]; that text is served instead of the file
+//! on disk until it is saved or the tab closes. HTML responses get a tiny
+//! script that polls [`LIVE_PATH`] for `"<version> <reload>"`: when only
+//! stylesheets changed since the page loaded, it swaps them in place (the
+//! page keeps its scroll and state); otherwise it reloads.
 //!
 //! Safety: it binds the loopback address only, answers only GET/HEAD for a
 //! `localhost`/`127.0.0.1` Host (no DNS rebinding), serves regular files
@@ -11,11 +15,13 @@
 //! and never runs anything from the project. It starts only on an explicit
 //! user action.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
 /// Ports tried first (5500 like the usual Live Server), then any free one.
@@ -34,17 +40,61 @@ const WATCH_MAX_FILES: usize = 20_000;
 const WATCH_EVERY: Duration = Duration::from_millis(400);
 /// Largest file served (bigger ones get 413).
 const MAX_FILE: u64 = 64 * 1024 * 1024;
-/// The reload endpoint polled by the injected script.
-pub const LIVE_PATH: &str = "/__daedalus/live";
+/// The version endpoint polled by the injected script.
+pub const LIVE_PATH: &str = "/__daedalus/live-edit";
+
+/// State shared by the server threads and the app.
+#[derive(Debug)]
+struct Shared {
+    /// Bumped on every change the browser should see.
+    version: AtomicU64,
+    /// The last version whose change needs a full reload (not CSS only).
+    reload_at: AtomicU64,
+    /// Unsaved editor text by canonical path, served instead of the file.
+    overlay: RwLock<HashMap<PathBuf, Arc<str>>>,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self {
+            version: AtomicU64::new(1),
+            reload_at: AtomicU64::new(1),
+            overlay: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Record a change; `css_only` changes are swapped in place.
+    fn bump(&self, css_only: bool) {
+        let v = self.version.fetch_add(1, Ordering::AcqRel) + 1;
+        if !css_only {
+            self.reload_at.fetch_max(v, Ordering::AcqRel);
+        }
+    }
+
+    /// The overlay text for a canonical path, if the editor has one.
+    fn unsaved(&self, file: &Path) -> Option<Arc<str>> {
+        self.overlay
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(file)
+            .cloned()
+    }
+}
+
+fn is_css(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("css"))
+}
 
 /// A running server; dropping it stops it.
-pub struct LiveServer {
+pub struct LiveEditServer {
     root: PathBuf,
     port: u16,
     stop: Arc<AtomicBool>,
+    shared: Arc<Shared>,
 }
 
-impl LiveServer {
+impl LiveEditServer {
     /// Serve `root` (a folder) on 127.0.0.1.
     pub fn start(root: &Path) -> io::Result<Self> {
         let root = root.canonicalize()?;
@@ -62,21 +112,57 @@ impl LiveServer {
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
-        let version = Arc::new(AtomicU64::new(1));
+        let shared = Arc::new(Shared::new());
 
         {
-            let (root, stop, version) = (root.clone(), stop.clone(), version.clone());
+            let (root, stop, shared) = (root.clone(), stop.clone(), shared.clone());
             std::thread::Builder::new()
                 .name("daedalus-live-watch".into())
-                .spawn(move || watch(&root, &stop, &version))?;
+                .spawn(move || watch(&root, &stop, &shared))?;
         }
         {
-            let (root, stop) = (root.clone(), stop.clone());
+            let (root, stop, shared) = (root.clone(), stop.clone(), shared.clone());
             std::thread::Builder::new()
                 .name("daedalus-live".into())
-                .spawn(move || accept(listener, root, port, stop, version))?;
+                .spawn(move || accept(listener, root, port, stop, shared))?;
         }
-        Ok(Self { root, port, stop })
+        Ok(Self {
+            root,
+            port,
+            stop,
+            shared,
+        })
+    }
+
+    /// Show `text` (the editor's unsaved contents) for `file` instead of
+    /// what is on disk; `None` goes back to the file (saved or closed).
+    /// Files outside the root are ignored. Returns whether the browser was
+    /// told about a change.
+    pub fn set_unsaved(&self, file: &Path, text: Option<&str>) -> bool {
+        let Ok(file) = file.canonicalize() else {
+            return false;
+        };
+        if !file.starts_with(&self.root) {
+            return false;
+        }
+        let mut overlay = self
+            .shared
+            .overlay
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let changed = match text {
+            Some(t) if overlay.get(&file).is_some_and(|old| &**old == t) => false,
+            Some(t) => {
+                overlay.insert(file.clone(), Arc::from(t));
+                true
+            }
+            None => overlay.remove(&file).is_some(),
+        };
+        drop(overlay);
+        if changed {
+            self.shared.bump(is_css(&file));
+        }
+        changed
     }
 
     pub fn root(&self) -> &Path {
@@ -112,13 +198,13 @@ impl LiveServer {
     }
 }
 
-impl Drop for LiveServer {
+impl Drop for LiveEditServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
 
-/// The folder Live View serves for a project, and the page it opens: the
+/// The folder Live Edit serves for a project, and the page it opens: the
 /// project root when it has `index.html`, else the first of `public/`,
 /// `src/`, `www/`, `docs/` that has one, else the root (folder listing).
 pub fn web_root(project: &Path) -> PathBuf {
@@ -139,17 +225,17 @@ fn accept(
     root: PathBuf,
     port: u16,
     stop: Arc<AtomicBool>,
-    version: Arc<AtomicU64>,
+    shared: Arc<Shared>,
 ) {
     let root = Arc::new(root);
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                let (root, version) = (root.clone(), version.clone());
+                let (root, shared) = (root.clone(), shared.clone());
                 let _ = std::thread::Builder::new()
                     .name("daedalus-live-req".into())
                     .spawn(move || {
-                        let _ = serve(stream, peer, &root, port, &version);
+                        let _ = serve(stream, peer, &root, port, &shared);
                     });
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -160,22 +246,26 @@ fn accept(
     }
 }
 
-/// Bump `version` whenever the newest modification time or the file count
-/// under `root` changes (a save, a new or deleted file).
-fn watch(root: &Path, stop: &AtomicBool, version: &AtomicU64) {
+/// Bump the version whenever the newest modification time or the file
+/// count under `root` changes (a save, a new or deleted file). A change
+/// that only touched a stylesheet is marked CSS-only.
+fn watch(root: &Path, stop: &AtomicBool, shared: &Shared) {
     let mut last = snapshot(root);
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(WATCH_EVERY);
         let now = snapshot(root);
-        if now != last {
+        if (now.0, now.1) != (last.0, last.1) {
+            let css_only = now.1 == last.1 && now.2.as_deref().is_some_and(is_css);
             last = now;
-            version.fetch_add(1, Ordering::Relaxed);
+            shared.bump(css_only);
         }
     }
 }
 
-fn snapshot(root: &Path) -> (SystemTime, usize) {
+/// Newest modification time, file count, and the newest file.
+fn snapshot(root: &Path) -> (SystemTime, usize, Option<PathBuf>) {
     let mut newest = SystemTime::UNIX_EPOCH;
+    let mut newest_file = None;
     let mut count = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -184,7 +274,7 @@ fn snapshot(root: &Path) -> (SystemTime, usize) {
         };
         for e in entries.flatten() {
             if count >= WATCH_MAX_FILES {
-                return (newest, count);
+                return (newest, count, newest_file);
             }
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_symlink() {
@@ -197,12 +287,15 @@ fn snapshot(root: &Path) -> (SystemTime, usize) {
                 continue;
             }
             count += 1;
-            if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
-                newest = newest.max(m);
+            if let Ok(m) = e.metadata().and_then(|m| m.modified())
+                && m > newest
+            {
+                newest = m;
+                newest_file = Some(e.path());
             }
         }
     }
-    (newest, count)
+    (newest, count, newest_file)
 }
 
 // ---- one request -------------------------------------------------------------
@@ -212,7 +305,7 @@ fn serve(
     peer: SocketAddr,
     root: &Path,
     port: u16,
-    version: &AtomicU64,
+    shared: &Shared,
 ) -> io::Result<()> {
     if !peer.ip().is_loopback() {
         return Ok(());
@@ -246,7 +339,11 @@ fn serve(
     }
     let path = target.split(['?', '#']).next().unwrap_or("/");
     if path == LIVE_PATH {
-        let v = version.load(Ordering::Relaxed).to_string();
+        let v = format!(
+            "{} {}",
+            shared.version.load(Ordering::Acquire),
+            shared.reload_at.load(Ordering::Acquire)
+        );
         return respond(&mut out, 200, "text/plain", v.as_bytes(), head);
     }
     let Some(file) = resolve(root, path) else {
@@ -263,9 +360,9 @@ fn serve(
         }
         let index = file.join("index.html");
         if index.is_file() {
-            return send_file(&mut out, &index, version, head);
+            return send_file(&mut out, &index, shared, head);
         }
-        let page = listing(root, &file, version);
+        let page = listing(root, &file, shared);
         return respond(
             &mut out,
             200,
@@ -274,7 +371,7 @@ fn serve(
             head,
         );
     }
-    send_file(&mut out, &file, version, head)
+    send_file(&mut out, &file, shared, head)
 }
 
 /// The file under `root` for a URL path, or `None` when it leaves the root,
@@ -296,17 +393,21 @@ pub fn resolve(root: &Path, url_path: &str) -> Option<PathBuf> {
     (meta.is_file() || meta.is_dir()).then_some(real)
 }
 
-fn send_file(out: &mut TcpStream, file: &Path, version: &AtomicU64, head: bool) -> io::Result<()> {
-    let len = std::fs::metadata(file)?.len();
-    if len > MAX_FILE {
-        return respond(out, 413, "text/plain", b"File too large", head);
-    }
+fn send_file(out: &mut TcpStream, file: &Path, shared: &Shared, head: bool) -> io::Result<()> {
     let mime = mime_of(file);
-    let body = std::fs::read(file)?;
+    let body: Cow<'_, [u8]> = match shared.unsaved(file) {
+        Some(text) => Cow::Owned(text.as_bytes().to_vec()),
+        None => {
+            if std::fs::metadata(file)?.len() > MAX_FILE {
+                return respond(out, 413, "text/plain", b"File too large", head);
+            }
+            Cow::Owned(std::fs::read(file)?)
+        }
+    };
     if mime.starts_with("text/html") {
         let html = inject(
             &String::from_utf8_lossy(&body),
-            version.load(Ordering::Relaxed),
+            shared.version.load(Ordering::Acquire),
         );
         return respond(out, 200, mime, html.as_bytes(), head);
     }
@@ -334,12 +435,19 @@ fn respond(out: &mut TcpStream, code: u16, mime: &str, body: &[u8], head: bool) 
     out.flush()
 }
 
-/// The reload script, before `</body>` (or at the end).
+/// The Live Edit script, before `</body>` (or at the end): reload when a
+/// non-CSS change arrived since `version`, else swap same-origin
+/// stylesheets (the new `<link>` loads before the old one is removed, so
+/// the page does not flash unstyled).
 fn inject(html: &str, version: u64) -> String {
     let script = format!(
-        "<script>/* Daedalus Live View */(()=>{{let v='{version}';setInterval(()=>\
-         fetch('{LIVE_PATH}',{{cache:'no-store'}}).then(r=>r.text()).then(n=>{{if(n!==v)location.reload()}})\
-         .catch(()=>{{}}),500)}})();</script>"
+        "<script>/* Daedalus Live Edit */(()=>{{let v={version};const swap=n=>\
+         document.querySelectorAll('link[rel~=\"stylesheet\"]').forEach(l=>{{const u=new URL(l.href);\
+         if(u.origin!==location.origin)return;u.searchParams.set('__dle',n);const c=l.cloneNode();\
+         c.href=u.href;c.onload=()=>l.remove();l.after(c)}});setInterval(()=>\
+         fetch('{LIVE_PATH}',{{cache:'no-store'}}).then(r=>r.text()).then(t=>{{\
+         const[n,r]=t.split(' ').map(Number);if(!(n>v))return;if(r>v)location.reload();\
+         else{{swap(n);v=n}}}}).catch(()=>{{}}),300)}})();</script>"
     );
     match html.to_ascii_lowercase().rfind("</body>") {
         Some(i) => format!("{}{script}{}", &html[..i], &html[i..]),
@@ -347,7 +455,7 @@ fn inject(html: &str, version: u64) -> String {
     }
 }
 
-fn listing(root: &Path, dir: &Path, version: &AtomicU64) -> String {
+fn listing(root: &Path, dir: &Path, shared: &Shared) -> String {
     let rel = dir.strip_prefix(root).unwrap_or(Path::new(""));
     let title = format!("/{}", rel.to_string_lossy());
     let mut names: Vec<(bool, String)> = std::fs::read_dir(dir)
@@ -379,7 +487,7 @@ fn listing(root: &Path, dir: &Path, version: &AtomicU64) -> String {
             escape(&n)
         ));
     }
-    inject(&body, version.load(Ordering::Relaxed))
+    inject(&body, shared.version.load(Ordering::Acquire))
 }
 
 fn mime_of(file: &Path) -> &'static str {
@@ -474,7 +582,7 @@ mod tests {
         std::fs::write(dir.join("site/index.html"), "<html><body>hi</body></html>").unwrap();
         std::fs::write(dir.join("site/a b/x.css"), "p{}").unwrap();
         std::fs::write(dir.join("secret.txt"), "no").unwrap();
-        let srv = LiveServer::start(&dir.join("site")).unwrap();
+        let srv = LiveEditServer::start(&dir.join("site")).unwrap();
         let port = srv.port();
         let host = format!("127.0.0.1:{port}");
 
@@ -500,6 +608,49 @@ mod tests {
             format!("http://127.0.0.1:{port}/a%20b/x.css")
         );
         assert!(srv.url_for(Some(&dir.join("secret.txt"))).is_none());
+        drop(srv);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `"<version> <reload>"` from the version endpoint.
+    fn versions(port: u16) -> (u64, u64) {
+        let r = get(port, LIVE_PATH, &format!("127.0.0.1:{port}"));
+        let body = r.rsplit("\r\n\r\n").next().unwrap();
+        let (v, at) = body.split_once(' ').unwrap();
+        (v.parse().unwrap(), at.parse().unwrap())
+    }
+
+    #[test]
+    fn unsaved_text_is_served_and_css_edits_swap_without_reload() {
+        let dir = std::env::temp_dir().join(format!("daedalus-live-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<body>saved</body>").unwrap();
+        std::fs::write(dir.join("site.css"), "p{color:red}").unwrap();
+        let srv = LiveEditServer::start(&dir).unwrap();
+        let port = srv.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // CSS typed in the editor: served at once, no reload asked.
+        let (v0, r0) = versions(port);
+        assert!(srv.set_unsaved(&dir.join("site.css"), Some("p{color:blue}")));
+        assert!(!srv.set_unsaved(&dir.join("site.css"), Some("p{color:blue}")));
+        assert!(get(port, "/site.css", &host).ends_with("p{color:blue}"));
+        let (v1, r1) = versions(port);
+        assert!(v1 > v0);
+        assert_eq!(r1, r0, "a CSS-only change must not reload");
+
+        // HTML typed in the editor: served with the script, reload asked.
+        assert!(srv.set_unsaved(&dir.join("index.html"), Some("<body>typed</body>")));
+        let page = get(port, "/", &host);
+        assert!(page.contains("typed") && page.contains("Daedalus Live Edit"));
+        let (v2, r2) = versions(port);
+        assert!(v2 > v1 && r2 == v2);
+
+        // Saved or closed: back to the disk.
+        assert!(srv.set_unsaved(&dir.join("site.css"), None));
+        assert!(get(port, "/site.css", &host).ends_with("p{color:red}"));
+        assert!(!srv.set_unsaved(&std::env::temp_dir().join("elsewhere.css"), Some("x")));
         drop(srv);
         let _ = std::fs::remove_dir_all(&dir);
     }

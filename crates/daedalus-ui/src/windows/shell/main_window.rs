@@ -33,7 +33,7 @@ fn bar_frame() -> Frame {
 }
 
 pub fn show(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
-    actions::sync_live_view(state);
+    actions::sync_live_edit(state);
     Panel::top("title_bar")
         .exact_size(TITLE_H)
         .frame(bar_frame().inner_margin(Margin {
@@ -193,7 +193,7 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
     // out right to left, so on a narrow window it would draw over the menus
     // and the project pill: drop the pills that do not fit, project first.
     let gap = ui.spacing().item_spacing.x;
-    let live = actions::live_view_available();
+    let live = actions::live_edit_available();
     let icons_w = if live { 4.0 } else { 3.0 } * (28.0 + gap);
     let run_w = widgets::pill_width(ui, &state.run.config_name, true, 120.0) + gap;
     let project_w = widgets::pill_width(ui, name, true, 0.0) + gap;
@@ -221,13 +221,13 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
         }
         if live && widgets::icon_button(
             ui,
-            Icon::LiveView,
+            Icon::LiveEdit,
             theme::text(),
-            "Live View in Browser (Ctrl+Shift+L): this HTML page or the project, reloads on save",
+            "Live Edit in Browser (Ctrl+Shift+L): this HTML page or the project, updates as you type",
         )
         .clicked()
         {
-            bus.push(Command::LiveView(None));
+            bus.push(Command::LiveEdit(None));
         }
         if widgets::icon_button(ui, Icon::Bug, theme::accent(), "Debug (Shift+F9)").clicked() {
             bus.push(Command::Debug(daedalus_core::DebugAction::Start));
@@ -281,10 +281,10 @@ fn title_bar_tail(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
 fn menu_entries(ui: &mut Ui, entries: &[MenuEntry], bus: &mut CommandBus) {
     for entry in entries {
         match entry {
-            // Live View hides with its plugin (the menus are built once).
+            // Live Edit hides with its plugin (the menus are built once).
             MenuEntry::Action(a)
-                if matches!(a.command, Command::LiveView(_) | Command::StopLive)
-                    && !actions::live_view_available() => {}
+                if matches!(a.command, Command::LiveEdit(_) | Command::StopLive)
+                    && !actions::live_edit_available() => {}
             MenuEntry::Action(a) => {
                 let mut b = Button::new(a.label);
                 if let Some(s) = &a.shortcut {
@@ -660,7 +660,7 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
         item(ui, "Terminal", "", FileAction::OpenInTerminal, true);
         // Live Server: an HTML page (or a folder) served with reload on save.
         let live_target = selected
-            .filter(|_| !root && crate::actions::live_view_available())
+            .filter(|_| !root && crate::actions::live_edit_available())
             .filter(|n| {
                 n.kind == daedalus_core::project::NodeKind::Dir
                     || n.path
@@ -677,7 +677,7 @@ fn tree_menu(ui: &mut Ui, state: &AppState, bus: &mut CommandBus, root: bool) {
         if let Some(path) = live_target
             && ui.button("Browser (Live Server)").clicked()
         {
-            pick = Some(Command::LiveView(Some(path)));
+            pick = Some(Command::LiveEdit(Some(path)));
             ui.close();
         }
     });
@@ -1355,7 +1355,7 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                     let r = status_text(ui, "● Live", small.clone(), theme::success())
                         .interact(Sense::click())
                         .on_hover_text(format!(
-                            "Live View at {url}\nClick to open, right-click for more"
+                            "Live Edit at {url}\nClick to open, right-click for more"
                         ));
                     if r.clicked() {
                         bus.push(Command::OpenExternally(url.into()));
@@ -1369,7 +1369,7 @@ fn status_bar(ui: &mut Ui, state: &AppState, bus: &mut CommandBus) {
                             ui.ctx().copy_text(url.clone());
                             ui.close();
                         }
-                        if ui.button("Stop Live View").clicked() {
+                        if ui.button("Stop Live Edit").clicked() {
                             bus.push(Command::StopLive);
                             ui.close();
                         }

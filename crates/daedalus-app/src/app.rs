@@ -54,8 +54,10 @@ pub struct DaedalusApp {
     was_focused: bool,
     index_job: Option<IndexJob>,
     processes: Processes,
-    /// Live View server, while one runs (dropping it stops it).
-    live: Option<daedalus_core::live_server::LiveServer>,
+    /// Live Edit server, while one runs (dropping it stops it).
+    live: Option<daedalus_core::live_edit::LiveEditServer>,
+    /// Which editor text the Live Edit server has been sent.
+    live_sync: crate::live_edit_sync::LiveEditSync,
     /// Running language servers, one per server family.
     lsp: std::collections::BTreeMap<Language, LanguageServer>,
     /// Commands sent back by one-off background jobs (project creation,
@@ -182,6 +184,7 @@ impl DaedalusApp {
             index_job: None,
             processes: Processes::default(),
             live: None,
+            live_sync: Default::default(),
             lsp: Default::default(),
             jobs_tx,
             jobs_rx,
@@ -1145,11 +1148,12 @@ impl DaedalusApp {
                     .is_some_and(|l| root.canonicalize().is_ok_and(|r| r == l.root()));
                 if !same {
                     self.live = None;
-                    match daedalus_core::live_server::LiveServer::start(&root) {
+                    self.live_sync.clear();
+                    match daedalus_core::live_edit::LiveEditServer::start(&root) {
                         Ok(server) => self.live = Some(server),
                         Err(e) => {
                             self.state
-                                .report(format!("Cannot start Live View: {e}"), true);
+                                .report(format!("Cannot start Live Edit: {e}"), true);
                             return;
                         }
                     }
@@ -1158,7 +1162,7 @@ impl DaedalusApp {
                 let base = server.url_for(None).unwrap_or_default();
                 let Some(url) = server.url_for(open.as_deref()) else {
                     self.state
-                        .report("That file is outside the Live View folder", true);
+                        .report("That file is outside the Live Edit folder", true);
                     return;
                 };
                 self.bus.push(Command::LiveStatus(Some(base)));
@@ -1167,7 +1171,7 @@ impl DaedalusApp {
             Command::StopLive => {
                 self.live = None;
                 self.bus.push(Command::LiveStatus(None));
-                self.state.report("Live View stopped", false);
+                self.state.report("Live Edit stopped", false);
             }
             Command::OpenExternally(path) => {
                 let opener = if cfg!(target_os = "macos") {
@@ -1288,6 +1292,30 @@ impl DaedalusApp {
     }
 }
 
+impl DaedalusApp {
+    /// Live Edit: send unsaved editor text to the server once typing pauses.
+    fn sync_live_edit(&mut self, ctx: &egui::Context) {
+        let Some(server) = &self.live else {
+            self.live_sync.clear();
+            return;
+        };
+        let (pushes, wait) = self.live_sync.poll(&self.state.editors, Instant::now());
+        for push in pushes {
+            match push {
+                crate::live_edit_sync::Push::Text(path, text) => {
+                    server.set_unsaved(&path, Some(&text));
+                }
+                crate::live_edit_sync::Push::Saved(path) => {
+                    server.set_unsaved(&path, None);
+                }
+            }
+        }
+        if let Some(wait) = wait {
+            ctx.request_repaint_after(wait);
+        }
+    }
+}
+
 impl eframe::App for DaedalusApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -1308,6 +1336,7 @@ impl eframe::App for DaedalusApp {
         daedalus_ui::show(ui, &self.state, &mut self.bus);
         self.process_commands(&ctx);
         self.sync_lsp(&ctx);
+        self.sync_live_edit(&ctx);
         // Keep the memory readout fresh without spinning.
         ctx.request_repaint_after(Duration::from_secs(2));
     }

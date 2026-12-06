@@ -17,11 +17,13 @@ pub const NEXT: &str = "next";
 /// Note kinds, in the order the site shows them.
 pub const KINDS: [&str; 4] = ["new", "better", "fixed", "security"];
 
-/// The site folder for a project: the project itself, its `daedalus-site/`
-/// (the official site) or its `website-next/` (the previous one).
+/// The site folder for a project: the project itself, its `web/site/`
+/// (the official site in the suite workspace), `daedalus-site/` (its
+/// former place) or `website-next/` (the previous site).
 pub fn detect(root: &Path) -> Option<PathBuf> {
     [
         root.to_path_buf(),
+        root.join("web").join("site"),
         root.join("daedalus-site"),
         root.join("website-next"),
     ]
@@ -65,7 +67,7 @@ impl SiteTask {
             Self::Preview => "Local preview at http://localhost:3000",
             Self::Build => "Static site in out/",
             Self::Publish => {
-                "Build and copy into the GitHub Pages folder (../website); commit there"
+                "Build and copy into the GitHub Pages folder (../pages); commit there"
             }
         }
     }

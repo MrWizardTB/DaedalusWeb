@@ -24,7 +24,7 @@ pub enum Icon {
     Maximize,
     Minimize,
     // ---- full-colour pack pair (light/dark), ignores the tint
-    LiveView,
+    LiveEdit,
     // ---- icon pack, ui/
     Plus,
     AiAssistant,
@@ -94,7 +94,7 @@ impl Icon {
             | Icon::More
             | Icon::Maximize
             | Icon::Minimize
-            | Icon::LiveView => return None,
+            | Icon::LiveEdit => return None,
             Icon::Plus => svg!("ui/add.svg"),
             Icon::AiAssistant => svg!("ui/ai-assistant.svg"),
             Icon::Archive => svg!("ui/archive.svg"),
@@ -182,7 +182,7 @@ fn lang_svg(name: &str) -> Option<&'static [u8]> {
 }
 
 /// Full-colour pack icons as (light, dark) pairs, by pack name (`class`,
-/// `lang-rust`, `live-view`). A bare language name (`"rust"`, as plugin
+/// `lang-rust`, `live-edit`). A bare language name (`"rust"`, as plugin
 /// badges use) also finds its `lang-` badge. Chosen by the theme at paint time.
 fn themed_svg(name: &str) -> Option<(&'static [u8], &'static [u8])> {
     crate::icons_pack::pair(name).or_else(|| crate::icons_pack::pair(&["lang-", name].concat()))
@@ -472,8 +472,8 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         paint_svg(painter, rect, icon, bytes, color);
         return;
     }
-    if icon == Icon::LiveView {
-        paint_themed(painter, rect, "live-view");
+    if icon == Icon::LiveEdit {
+        paint_themed(painter, rect, "live-edit");
         return;
     }
     let size = rect.width().min(rect.height());
