@@ -140,7 +140,10 @@ mod tests {
         // Typed before Live Edit started: sent on the first poll.
         assert_eq!(sync.poll(&tabs, t0).0.len(), 1);
         tabs.clear();
-        assert_eq!(sync.poll(&tabs, t0).0, vec![Push::Saved("/w/i.html".into())]);
+        assert_eq!(
+            sync.poll(&tabs, t0).0,
+            vec![Push::Saved("/w/i.html".into())]
+        );
         assert!(sync.tracked.is_empty());
     }
 }
