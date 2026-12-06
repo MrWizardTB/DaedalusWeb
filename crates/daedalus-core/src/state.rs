@@ -3615,6 +3615,23 @@ mod tests {
         });
         s.run.configs[0].before_launch = vec![run::BeforeLaunch::RunConfig("nope".into())];
         assert!(started(&s.apply(Command::Run)).is_empty());
+
+        // Stop during a before-launch step cancels the program too.
+        s.run.configs[0].before_launch = vec![run::BeforeLaunch::Command("sleep 9".into())];
+        assert_eq!(started(&s.apply(Command::Run)), ["sleep 9"]);
+        let fx = s.apply(Command::RunFinished {
+            code: None,
+            millis: 5,
+            stopped: true,
+        });
+        assert!(started(&fx).is_empty() && s.run.queue.is_empty());
+
+        // A step that cannot start (tool missing) cancels the rest as well.
+        assert_eq!(started(&s.apply(Command::Run)), ["sleep 9"]);
+        let fx = s.apply(Command::RunNotStarted(
+            "Cannot start sleep: not found".into(),
+        ));
+        assert!(started(&fx).is_empty() && s.run.queue.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

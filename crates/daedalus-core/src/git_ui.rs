@@ -293,7 +293,9 @@ impl AppState {
                 self.start_commit(root, push);
             }
             VcsAction::Checkout(branch) => {
-                self.save_all_quietly();
+                if !self.save_before_git() {
+                    return;
+                }
                 match vcs::checkout(&root, &branch) {
                     Ok(()) => {
                         self.report(format!("Switched to {branch}"), false);
@@ -319,7 +321,9 @@ impl AppState {
             }
             VcsAction::Fetch => self.run_git(vcs::fetch_cmd(&root)),
             VcsAction::Pull => {
-                self.save_all_quietly();
+                if !self.save_before_git() {
+                    return;
+                }
                 self.run_git(vcs::pull_cmd(&root));
             }
             VcsAction::Push => {
@@ -356,7 +360,9 @@ impl AppState {
                 self.vcs.stash_untracked = !self.vcs.stash_untracked;
             }
             VcsAction::StashSave => {
-                self.save_all_quietly();
+                if !self.save_before_git() {
+                    return;
+                }
                 match vcs::stash_save(&root, &self.vcs.stash_message, self.vcs.stash_untracked) {
                     Ok(summary) => {
                         self.vcs.stash_message.clear();
@@ -369,7 +375,9 @@ impl AppState {
             }
             VcsAction::StashApply(i) | VcsAction::StashPop(i) => {
                 let pop = matches!(action, VcsAction::StashPop(_));
-                self.save_all_quietly();
+                if !self.save_before_git() {
+                    return;
+                }
                 match vcs::stash_apply(&root, i, pop) {
                     Ok(()) => {
                         let verb = if pop { "Popped" } else { "Applied" };
@@ -476,7 +484,9 @@ impl AppState {
         }
         let push = push.then(|| vcs::push_cmd(&root, &snap.branch, snap.upstream.is_some()));
         // Commit what the editors show, as IntelliJ does.
-        self.save_all_quietly();
+        if !self.save_before_git() {
+            return;
+        }
         self.vcs.busy = Some(if push.is_some() {
             "Committing and pushing…".into()
         } else {
@@ -556,12 +566,12 @@ impl AppState {
         self.refresh_vcs();
     }
 
-    fn save_all_quietly(&mut self) {
-        for i in 0..self.editors.len() {
-            if self.editors[i].buffer.is_dirty() {
-                let _ = self.editors[i].save();
-            }
-        }
+    /// Save every modified editor (tidied as a normal save is) before a Git
+    /// operation reads or rewrites the files. `false` when one could not be
+    /// saved (already reported): the operation must not run, or a checkout
+    /// would keep stale text that a later save writes over the new branch.
+    fn save_before_git(&mut self) -> bool {
+        self.save_all_pub()
     }
 
     /// Re-read clean tabs whose files a checkout or pull changed.
@@ -730,6 +740,40 @@ mod tests {
     fn apply(s: &mut AppState, c: Command) {
         let fx = s.apply(c);
         pump(s, fx);
+    }
+
+    #[test]
+    fn a_failed_save_cancels_a_checkout() {
+        let dir = std::env::temp_dir().join(format!("daedalus-gitsave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let repo = git2::Repository::init(&dir).unwrap();
+        let mut cfg = repo.config().unwrap();
+        cfg.set_str("user.name", "Test User").unwrap();
+        cfg.set_str("user.email", "test@example.invalid").unwrap();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        let mut s = AppState::default();
+        apply(&mut s, Command::OpenProject(dir.clone()));
+        apply(
+            &mut s,
+            Command::Vcs(VcsAction::SetMessage("Initial".into())),
+        );
+        apply(&mut s, Command::Vcs(VcsAction::Commit));
+        let head = |r: &git2::Repository| r.head().unwrap().shorthand().unwrap().to_owned();
+        let start = head(&repo);
+        let commit = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch("other", &commit, false).unwrap();
+
+        // An editor whose folder is gone cannot be saved.
+        let gone = dir.join("gone/b.txt");
+        let mut tab =
+            crate::state::EditorTab::new("b.txt", Some(gone), crate::TextBuffer::from_text("x"));
+        tab.buffer.insert(0, "y");
+        s.editors.push(tab);
+        apply(&mut s, Command::Vcs(VcsAction::Checkout("other".into())));
+        assert!(s.status.error, "{}", s.status.activity);
+        assert_eq!(head(&repo), start, "the checkout must not run");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

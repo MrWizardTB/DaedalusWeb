@@ -56,6 +56,8 @@ pub struct DaedalusApp {
     processes: Processes,
     /// Live Edit server, while one runs (dropping it stops it).
     live: Option<daedalus_core::live_edit::LiveEditServer>,
+    /// The project open when the Live Edit server started.
+    live_project: Option<PathBuf>,
     /// Which editor text the Live Edit server has been sent.
     live_sync: crate::live_edit_sync::LiveEditSync,
     /// Running language servers, one per server family.
@@ -184,6 +186,7 @@ impl DaedalusApp {
             index_job: None,
             processes: Processes::default(),
             live: None,
+            live_project: None,
             live_sync: Default::default(),
             lsp: Default::default(),
             jobs_tx,
@@ -1150,7 +1153,10 @@ impl DaedalusApp {
                     self.live = None;
                     self.live_sync.clear();
                     match daedalus_core::live_edit::LiveEditServer::start(&root) {
-                        Ok(server) => self.live = Some(server),
+                        Ok(server) => {
+                            self.live = Some(server);
+                            self.live_project = self.state.project.root.clone();
+                        }
                         Err(e) => {
                             self.state
                                 .report(format!("Cannot start Live Edit: {e}"), true);
@@ -1170,6 +1176,7 @@ impl DaedalusApp {
             }
             Command::StopLive => {
                 self.live = None;
+                self.live_project = None;
                 self.bus.push(Command::LiveStatus(None));
                 self.state.report("Live Edit stopped", false);
             }
@@ -1295,6 +1302,25 @@ impl DaedalusApp {
 impl DaedalusApp {
     /// Live Edit: send unsaved editor text to the server once typing pauses.
     fn sync_live_edit(&mut self, ctx: &egui::Context) {
+        if self.live.is_some() {
+            let enabled = self
+                .state
+                .config
+                .plugins
+                .is_enabled(daedalus_core::plugins::LIVE_EDIT);
+            if let Some(why) = crate::live_edit_sync::stop_reason(
+                enabled,
+                self.live_project.as_deref(),
+                self.state.project.root.as_deref(),
+            ) {
+                self.live = None;
+                self.live_project = None;
+                self.bus.push(Command::LiveStatus(None));
+                self.state
+                    .report(format!("Live Edit stopped: {why}"), false);
+                ctx.request_repaint();
+            }
+        }
         let Some(server) = &self.live else {
             self.live_sync.clear();
             return;
