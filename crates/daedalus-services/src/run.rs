@@ -343,23 +343,28 @@ impl RunConfig {
         Ok(pairs)
     }
 
-    /// Where the program's stdin comes from.
-    pub fn input(&self, root: &Path) -> RunInput {
+    /// Where the program's stdin comes from (no active file: file macros
+    /// fail).
+    ///
+    /// # Errors
+    ///
+    /// An input file whose macros cannot be expanded.
+    pub fn input(&self, root: &Path) -> Result<RunInput, String> {
         self.input_with(root, &Macros::default())
     }
 
-    fn input_with(&self, root: &Path, macros: &Macros) -> RunInput {
+    fn input_with(&self, root: &Path, macros: &Macros) -> Result<RunInput, String> {
         let file = self.redirect_input.trim();
-        if !file.is_empty() {
+        Ok(if !file.is_empty() {
             let file = macros
                 .expand(file, root)
-                .unwrap_or_else(|_| file.to_owned());
+                .map_err(|e| format!("Input file: {e}"))?;
             RunInput::File(resolve_path(&file, root))
         } else if self.emulate_terminal {
             RunInput::Terminal
         } else {
             RunInput::Pipes
-        }
+        })
     }
 
     /// The process to start, with build settings applied (no active file:
@@ -466,7 +471,7 @@ impl RunConfig {
             }
         };
         extra_env.extend(env);
-        let input = self.input_with(root, macros);
+        let input = self.input_with(root, macros)?;
         if let RunInput::File(path) = &input
             && !path.is_file()
         {
@@ -1374,13 +1379,16 @@ mod tests {
     fn run_input_modes() {
         let root = Path::new("/p");
         let mut c = RunConfig::new("app", RunKind::Shell);
-        assert_eq!(c.input(root), RunInput::Terminal);
+        assert_eq!(c.input(root).unwrap(), RunInput::Terminal);
         c.emulate_terminal = false;
-        assert_eq!(c.input(root), RunInput::Pipes);
+        assert_eq!(c.input(root).unwrap(), RunInput::Pipes);
         c.redirect_input = "$PROJECT_DIR$/tests/in.txt".into();
-        assert_eq!(c.input(root), RunInput::File("/p/tests/in.txt".into()));
+        assert_eq!(
+            c.input(root).unwrap(),
+            RunInput::File("/p/tests/in.txt".into())
+        );
         c.redirect_input = "in.txt".into();
-        assert_eq!(c.input(root), RunInput::File("/p/in.txt".into()));
+        assert_eq!(c.input(root).unwrap(), RunInput::File("/p/in.txt".into()));
         // Old run.toml files without the new keys get a terminal.
         let old: RunConfig =
             toml::from_str("name = \"x\"\nkind = \"Shell\"\ncommand = \"ls\"").unwrap();
@@ -1466,6 +1474,47 @@ mod macro_and_env_file_tests {
                 .starts_with("Line 1")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn macros_expand_in_every_launch_field() {
+        let dir = std::env::temp_dir().join(format!("daedalus-macros-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.in"), "42\n").unwrap();
+        let file = dir.join("src/main.rs");
+        let m = Macros::with_file(Some(file.clone()));
+        let mut c = RunConfig::new("app", RunKind::Shell);
+        c.command = "echo $FILE_NAME$".into();
+        c.program_args = "$PROJECT_NAME$ $FILE_NAME_WITHOUT_EXTENSION$".into();
+        c.working_dir = "$FILE_DIR$".into();
+        c.env = "WHERE=$FILE$".into();
+        c.redirect_input = "$FILE_DIR$/$FILE_NAME_WITHOUT_EXTENSION$.in".into();
+        let l = c.launch_with(&dir, &Config::default(), &m).unwrap();
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(l.program, "echo");
+        assert_eq!(l.args, ["main.rs", name.as_str(), "main"]);
+        assert_eq!(l.cwd, dir.join("src"));
+        assert!(
+            l.env
+                .contains(&("WHERE".into(), file.to_string_lossy().into_owned()))
+        );
+        assert_eq!(l.input, RunInput::File(dir.join("src/main.in")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_input_file_macro_without_a_file_is_an_error_not_a_literal_path() {
+        let mut c = RunConfig::new("app", RunKind::Shell);
+        c.command = "cat".into();
+        c.redirect_input = "$FILE_DIR$/in.txt".into();
+        let e = c
+            .launch_with(Path::new("/tmp"), &Config::default(), &Macros::default())
+            .unwrap_err();
+        assert!(
+            e.starts_with("Input file:") && e.contains("$FILE_DIR$"),
+            "{e}"
+        );
     }
 
     #[test]
