@@ -66,9 +66,7 @@ impl SiteTask {
             Self::Install => "Once, before the first build",
             Self::Preview => "Local preview at http://localhost:3000",
             Self::Build => "Static site in out/",
-            Self::Publish => {
-                "Build and copy into the GitHub Pages folder (../pages); commit there"
-            }
+            Self::Publish => "Build and copy into the GitHub Pages folder (../pages); commit there",
         }
     }
 }

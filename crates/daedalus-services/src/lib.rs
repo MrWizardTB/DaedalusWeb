@@ -4,6 +4,7 @@
 //! creation and the settings file. Depends only on `daedalus-lang`;
 //! never on the application state or the UI.
 
+pub mod build;
 pub mod config;
 pub mod dap;
 pub mod database;

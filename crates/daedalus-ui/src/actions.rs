@@ -1,6 +1,7 @@
 //! The action table: one list that drives the menu bar, the keymap and
 //! (from milestone 3) the "Actions" category of Search Everywhere.
 
+use daedalus_core::build::BuildAction;
 use daedalus_core::text_ops::{FindAction, LineOp};
 use daedalus_core::{
     BookmarkAction, Command, DebugAction, EditorAction, FileAction, InsightAction, ProfilerAction,
@@ -435,6 +436,18 @@ fn all_menus() -> Vec<(&'static str, Vec<MenuEntry>)> {
         (
             "Build",
             vec![
+                act(
+                    "Build Project",
+                    Command::Build(BuildAction::Build),
+                    ks(CTRL, Key::F9),
+                ),
+                act(
+                    "Rebuild Project",
+                    Command::Build(BuildAction::Rebuild),
+                    None,
+                ),
+                act("Clean Project", Command::Build(BuildAction::Clean), None),
+                MenuEntry::Separator,
                 act("Build and Run", Command::Run, ks(SHIFT, Key::F10)),
                 act(
                     "Profile",

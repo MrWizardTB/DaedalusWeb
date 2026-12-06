@@ -199,10 +199,11 @@ pub fn debug_plan(
     root: &Path,
     cfg: &RunConfig,
     config: &Config,
+    macros: &crate::run::Macros,
 ) -> Result<(Option<Launch>, DebugLaunch), String> {
-    let cwd = cfg.resolve_cwd(root);
-    let env = crate::run::parse_env(&cfg.env)?;
-    let program_args = split_args(&cfg.program_args)?;
+    let cwd = cfg.resolve_cwd_with(root, macros);
+    let env = cfg.env_pairs(root, macros)?;
+    let program_args = macros.expand_all(split_args(&cfg.program_args)?, root)?;
     match cfg.kind {
         RunKind::Cargo => {
             let bin = cargo_binary(root, cfg)
@@ -612,7 +613,46 @@ impl AppState {
         }
     }
 
+    /// Run › Debug: the selected configuration's before-launch steps in
+    /// the Run console, then the debugger.
     fn start_debug(&mut self) {
+        if self.live() {
+            self.report("A debug session is already running", true);
+            return;
+        }
+        let Some(root) = self.project.root.clone() else {
+            self.report("Open a project to debug it", true);
+            return;
+        };
+        let Some(cfg) = self
+            .run
+            .configs
+            .get(self.run.selected)
+            .or(self.run.configs.first())
+            .cloned()
+        else {
+            self.start_debug_now();
+            return;
+        };
+        if cfg.before_launch.is_empty() {
+            self.start_debug_now();
+            return;
+        }
+        match self.before_launch_steps(&root, &cfg) {
+            Ok(mut steps) => {
+                if cfg.save_before_launch && !self.save_all_pub() {
+                    return;
+                }
+                steps.push(crate::state::Queued::Debug);
+                self.run_queue(steps);
+            }
+            Err(e) => self.report(format!("Cannot debug {}: {e}", cfg.name), true),
+        }
+    }
+
+    /// Start the debugger for the selected configuration now (its
+    /// before-launch steps already ran, or it has none).
+    pub(crate) fn start_debug_now(&mut self) {
         if self.live() {
             self.report("A debug session is already running", true);
             return;
@@ -634,7 +674,7 @@ impl AppState {
             );
             return;
         };
-        let (prep, launch) = match debug_plan(&root, &cfg, &self.config) {
+        let (prep, launch) = match debug_plan(&root, &cfg, &self.config, &self.launch_macros()) {
             Ok(p) => p,
             Err(e) => {
                 self.report(e, true);
@@ -857,7 +897,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"maze-app\"\n").unwrap();
         let cfg = RunConfig::new("maze", RunKind::Cargo);
-        match debug_plan(&d, &cfg, &Config::default()) {
+        match debug_plan(&d, &cfg, &Config::default(), &Default::default()) {
             Ok((Some(prep), l)) => {
                 assert!(prep.args.iter().any(|a| a == "build"));
                 assert_eq!(l.program, d.join("target/debug/maze-app"));
@@ -867,13 +907,13 @@ mod tests {
         }
         let mut shell = RunConfig::new("bin", RunKind::Shell);
         shell.command = "./build/maze --size 8".into();
-        if let Ok((None, l)) = debug_plan(&d, &shell, &Config::default()) {
+        if let Ok((None, l)) = debug_plan(&d, &shell, &Config::default(), &Default::default()) {
             assert_eq!(l.program, d.join("./build/maze"));
             assert_eq!(l.args, ["--size", "8"]);
         }
         let gradle = RunConfig::new("app", RunKind::Gradle);
         assert!(
-            debug_plan(&d, &gradle, &Config::default())
+            debug_plan(&d, &gradle, &Config::default(), &Default::default())
                 .unwrap_err()
                 .contains("JDWP")
         );

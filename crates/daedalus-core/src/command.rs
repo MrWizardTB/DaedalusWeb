@@ -677,6 +677,8 @@ pub enum Command {
     TreeChangedOnDisk,
     /// Show a folder in the system file manager (effect for the app layer).
     OpenExternally(PathBuf),
+    /// Build › Build / Rebuild / Clean Project with the project's build tool.
+    Build(crate::build::BuildAction),
     /// Live Edit: serve the project's web root (`None`) or the folder of
     /// this HTML file on 127.0.0.1 and open it in the browser; the page
     /// reloads when a file changes.

@@ -245,6 +245,13 @@ pub static DEFS: &[SettingDef] = &[
         Bool
     ),
     def!(
+        "build.build_on_save",
+        Compiler,
+        "Build",
+        "Build the project on save (when nothing is re-run)",
+        Bool
+    ),
+    def!(
         "vcs.sign_off",
         VersionControl,
         "Commit",
@@ -314,6 +321,7 @@ impl Config {
             "gradle.wrapper" => V::Bool(self.build.gradle_use_wrapper),
             "gradle.offline" => V::Bool(self.build.gradle_offline),
             "build.rerun_on_save" => V::Bool(self.build.rerun_on_save),
+            "build.build_on_save" => V::Bool(self.build.build_on_save),
             "vcs.sign_off" => V::Bool(self.vcs.sign_off),
             "vcs.pre_commit" => V::Bool(self.vcs.run_pre_commit),
             "tools.shell" => V::Text(self.tools.shell.clone()),
@@ -384,6 +392,7 @@ impl Config {
             "gradle.wrapper" => self.build.gradle_use_wrapper = flag(&value),
             "gradle.offline" => self.build.gradle_offline = flag(&value),
             "build.rerun_on_save" => self.build.rerun_on_save = flag(&value),
+            "build.build_on_save" => self.build.build_on_save = flag(&value),
             "vcs.sign_off" => self.vcs.sign_off = flag(&value),
             "vcs.pre_commit" => self.vcs.run_pre_commit = flag(&value),
             "tools.shell" => self.tools.shell = text(&value),

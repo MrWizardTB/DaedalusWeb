@@ -3,7 +3,7 @@
 //! artboard). Edits go to `AppState::run_dialog`; Apply / OK write
 //! `.daedalus/run.toml`.
 
-use daedalus_core::run::{RunConfig, RunKind};
+use daedalus_core::run::{BeforeLaunch, MACROS, RunConfig, RunKind};
 use daedalus_core::state::RunDialog;
 use daedalus_core::{AppState, Command, CommandBus, RunConfigAction, WindowId};
 use egui::{Align, Align2, Layout, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
@@ -54,7 +54,12 @@ pub fn show(ctx: &egui::Context, state: &AppState, bus: &mut CommandBus) {
             match (&state.project.root, d.current()) {
                 (None, _) => empty(&mut bui, "Open a project to configure how it runs."),
                 (_, None) => empty(&mut bui, "No configurations. Click + to add one."),
-                (Some(root), Some(cfg)) => form(&mut bui, state, root, cfg, &mut cmds),
+                (Some(root), Some(cfg)) => {
+                    ScrollArea::vertical()
+                        .id_salt("rc_form")
+                        .auto_shrink(false)
+                        .show(&mut bui, |ui| form(ui, state, root, cfg, &mut cmds));
+                }
             }
             let mut fui = ui.new_child(
                 egui::UiBuilder::new()
@@ -287,6 +292,16 @@ fn form(
         ) {
             new.redirect_input = v;
         }
+        if let Some(v) = widgets::labelled_input(
+            ui,
+            "Environment file (.env; Environment variables win)",
+            &cfg.env_file,
+            half,
+            None,
+            true,
+        ) {
+            new.env_file = v;
+        }
     });
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 9.0;
@@ -329,7 +344,7 @@ fn form(
         let (text, color) = match cfg
             .validate()
             .map(Err)
-            .unwrap_or_else(|| cfg.launch(root, &state.config))
+            .unwrap_or_else(|| cfg.launch_with(root, &state.config, &state.launch_macros()))
         {
             Ok(l) => (
                 format!(
@@ -352,7 +367,95 @@ fn form(
             );
         });
     });
+    let macros: Vec<String> = MACROS
+        .iter()
+        .map(|(m, what)| format!("{m}  {what}"))
+        .collect();
+    widgets::text(
+        ui,
+        "Macros such as $FILE$ or $PROJECT_DIR$ work in every field above (hover for the list).",
+        theme::ui_font(12.0),
+        theme::text_secondary(),
+    )
+    .on_hover_text(macros.join("\n"));
+    before_launch(ui, state, cfg, &mut new, full);
     if new != *cfg {
         cmds.push(Command::RunConfigs(RunConfigAction::Update(new)));
     }
+}
+
+/// Before launch: steps run in the Run console before the program starts
+/// (Run and Debug), in order; a failing step cancels the launch.
+fn before_launch(ui: &mut Ui, state: &AppState, cfg: &RunConfig, new: &mut RunConfig, width: f32) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.horizontal(|ui| {
+            widgets::field_label(ui, "Before launch");
+            // Other configurations of the project (not this one: no loops).
+            let others: Vec<&str> = state
+                .run_dialog
+                .as_ref()
+                .map(|d| {
+                    d.configs
+                        .iter()
+                        .map(|c| c.name.as_str())
+                        .filter(|n| *n != cfg.name && !n.trim().is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut opts: Vec<String> = vec!["Build Project".into(), "Run command…".into()];
+            opts.extend(others.iter().map(|n| format!("Run “{n}”")));
+            let refs: Vec<(&str, bool)> = opts.iter().map(|o| (o.as_str(), false)).collect();
+            if let Some(i) = widgets::dropdown(ui, "rc_before_add", "+ Add step", 140.0, &refs) {
+                new.before_launch.push(match i {
+                    0 => BeforeLaunch::Build,
+                    1 => BeforeLaunch::Command(String::new()),
+                    n => BeforeLaunch::RunConfig(others[n - 2].to_owned()),
+                });
+            }
+        });
+        if cfg.before_launch.is_empty() {
+            widgets::text(
+                ui,
+                "None: the configuration starts at once.",
+                theme::ui_font(12.0),
+                theme::text_secondary(),
+            );
+        }
+        let last = cfg.before_launch.len().saturating_sub(1);
+        for (i, step) in cfg.before_launch.iter().enumerate() {
+            ui.push_id(("rc_before", i), |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    widgets::text(
+                        ui,
+                        format!("{}.", i + 1),
+                        theme::ui_font(12.0),
+                        theme::text_secondary(),
+                    );
+                    match step {
+                        BeforeLaunch::Command(c) => {
+                            if let Some(v) =
+                                widgets::labelled_input(ui, "Command", c, width - 140.0, None, true)
+                            {
+                                new.before_launch[i] = BeforeLaunch::Command(v);
+                            }
+                        }
+                        other => {
+                            widgets::text(ui, other.label(), theme::ui_font(13.0), theme::text());
+                        }
+                    }
+                    if tool(ui, "↑", "Move up", i > 0) && i > 0 {
+                        new.before_launch.swap(i, i - 1);
+                    }
+                    if tool(ui, "↓", "Move down", i < last) && i < last {
+                        new.before_launch.swap(i, i + 1);
+                    }
+                    if tool(ui, "×", "Remove step", true) {
+                        new.before_launch.remove(i);
+                    }
+                })
+            });
+        }
+    });
 }
