@@ -2,6 +2,7 @@
 /graphify-out
 /dist
 /CLAUDE.md
+/.claude/
 # --- JetBrains (scripts/jetbrains-setup) ---
 .idea/workspace.xml
 .idea/shelf/
