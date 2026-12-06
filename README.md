@@ -99,3 +99,14 @@ Also see [Packaging](docs/Packaging.md) and the [brand guidelines](brand/README.
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled fonts keep
 their own SIL Open Font License. Brand assets and guidelines are in [brand/](brand/README.md).
+
+## Source
+
+Daedalus Web is built from the shared Daedalus platform,
+[DaedalusIDEA](https://github.com/MrWizardTB/DaedalusIDEA), together with the
+other Daedalus IDEs. This repository holds its releases, brand and README;
+the code up to 4.3.1 is in this repository's history (tag `v4.3.1`).
+
+Build it from a DaedalusIDEA checkout:
+
+    cargo run --release -p daedalus-app --no-default-features --features edition-web

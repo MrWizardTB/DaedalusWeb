@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# Rebuild the code knowledge graph (AST only, no LLM) used by `graphify query`.
-# The Obsidian vault is docs/ itself (hand-written notes); no per-symbol notes
-# are exported.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-graphify update . >/dev/null
-grep -m1 -E "nodes|edges" graphify-out/GRAPH_REPORT.md || true
-echo "graph refreshed: graphify-out/graph.json (vault: docs/)"
