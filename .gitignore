@@ -2,3 +2,16 @@
 /graphify-out
 /dist
 /CLAUDE.md
+# --- JetBrains (scripts/jetbrains-setup) ---
+.idea/workspace.xml
+.idea/shelf/
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/dictionaries/
+.idea/httpRequests/
+.idea/dataSources.local.xml
+.idea/**/contentModel.xml
+*.iws
+!.idea/runConfigurations/
+!.run/
+# --- end JetBrains ---

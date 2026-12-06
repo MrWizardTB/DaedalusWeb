@@ -20,7 +20,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The DaedalusPlugins tag this release builds with (Cargo.toml: path = "../DaedalusPlugins").
+  # The DaedalusPlugins tag this release builds with (Cargo.toml: path = "../../AdditionalTools/DaedalusPlugins").
   # DaedalusPlugins is private: the PLUGINS_TOKEN secret is a read-only token for it.
   PLUGINS_REF: v4.1.0
 
@@ -38,7 +38,7 @@ jobs:
           TOKEN: ${{ secrets.PLUGINS_TOKEN }}
         run: |
           [ -n "$TOKEN" ] || { echo "::error::Add the PLUGINS_TOKEN secret (read access to DaedalusPlugins)"; exit 1; }
-          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../DaedalusPlugins
+          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../../AdditionalTools/DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
       - name: System libraries
         run: |
@@ -77,7 +77,7 @@ jobs:
           TOKEN: ${{ secrets.PLUGINS_TOKEN }}
         run: |
           [ -n "$TOKEN" ] || { echo "::error::Add the PLUGINS_TOKEN secret (read access to DaedalusPlugins)"; exit 1; }
-          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../DaedalusPlugins
+          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../../AdditionalTools/DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -117,7 +117,7 @@ jobs:
           TOKEN: ${{ secrets.PLUGINS_TOKEN }}
         run: |
           [ -n "$TOKEN" ] || { echo "::error::Add the PLUGINS_TOKEN secret (read access to DaedalusPlugins)"; exit 1; }
-          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../DaedalusPlugins
+          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../../AdditionalTools/DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -165,7 +165,7 @@ jobs:
           TOKEN: ${{ secrets.PLUGINS_TOKEN }}
         run: |
           [ -n "$TOKEN" ] || { echo "::error::Add the PLUGINS_TOKEN secret (read access to DaedalusPlugins)"; exit 1; }
-          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../DaedalusPlugins
+          git clone --depth 1 --branch "$PLUGINS_REF" "https://x-access-token:${TOKEN}@github.com/MrWizardTB/DaedalusPlugins.git" ../../AdditionalTools/DaedalusPlugins
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
