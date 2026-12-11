@@ -8,7 +8,7 @@ wordmark, favicons, rules) is in the Daedalus brand kit
 website. These files were made from it by `scripts/make-brand.py` in
 DaedalusIDEA; don't edit them by hand.
 
-![banner](banner.png)
+![banner](banner.svg)
 
 | File | Use |
 |---|---|
@@ -18,7 +18,7 @@ DaedalusIDEA; don't edit them by hand.
 | `mark-mono.svg` | one colour, the path cut out (print, engraving) |
 | `logo.svg` / `logo.png` | mark + name, for dark backgrounds |
 | `logo-light.svg` / `logo-light.png` | mark + name, for light backgrounds |
-| `banner.png` | README and social banner, 1280×640 |
+| `banner.svg` | README banner, 1280×320 (made by `media/brand/banners.py`) |
 | `source.jpg` (where present) | the edition image behind the banner |
 
 ## Colour
