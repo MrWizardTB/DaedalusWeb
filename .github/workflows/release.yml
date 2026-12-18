@@ -27,7 +27,7 @@ jobs:
 
   build:
     needs: platform
-    uses: MrWizardTB/DaedalusIDEA/.github/workflows/build.yml@v5
+    uses: MrWizardTB/DaedalusIDEA/.github/workflows/build.yml@v6.0.0-alpha.1
     with:
       edition: web
       platform_ref: ${{ needs.platform.outputs.ref }}
